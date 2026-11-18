@@ -8,3 +8,5 @@ captures/
 .env
 .DS_Store
 __pycache__/
+*.mov
+.claude/
