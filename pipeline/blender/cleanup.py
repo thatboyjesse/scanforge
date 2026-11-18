@@ -166,7 +166,9 @@ def render_turntable(obj, size, folder, frames, resolution):
     scene.view_settings.view_transform = "Standard"
 
     world = bpy.data.worlds.new("Studio")
-    world.use_nodes = True
+    # Blender 5.x creates world node trees by default and deprecates use_nodes.
+    if world.node_tree is None:
+        world.use_nodes = True
     world.node_tree.nodes["Background"].inputs["Color"].default_value = (1, 1, 1, 1)
     world.node_tree.nodes["Background"].inputs["Strength"].default_value = 1.0
     scene.world = world
