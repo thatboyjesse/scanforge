@@ -1,0 +1,24 @@
+{
+  "name": "scanforge-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Runs the scan pipeline: Object Capture -> Blender cleanup -> GLB optimisation -> quality check -> upload.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "process": "node src/cli.js",
+    "worker": "node src/worker.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "@supabase/supabase-js": "^2.119.1",
+    "dotenv": "^18.0.10",
+    "meshoptimizer": "^1.3.0",
+    "sharp": "^0.35.5"
+  }
+}

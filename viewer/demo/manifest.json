@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "demo",
+  "sku": "DEMO-VASE-01",
+  "name": "Terracotta Vase (demo)",
+  "glb": "model.glb",
+  "poster": null,
+  "video": null,
+  "sizeMeters": {
+    "width": 0.17,
+    "height": 0.24,
+    "depth": 0.17
+  },
+  "updatedAt": "2026-11-18T17:02:12.688Z"
+}

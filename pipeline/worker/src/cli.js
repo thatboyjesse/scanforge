@@ -1,0 +1,65 @@
+#!/usr/bin/env node
+// Process one scan locally (studio use, no Supabase needed).
+//
+//   npm run process -- <photosFolder> --sku SHOE-001
+//   npm run process -- --video shoe.mov --sku SHOE-001
+//   npm run process -- --video top.mov --video bottom.mov --sku SHOE-001   (second pass flipped over)
+//   npm run process -- --device-model scan.usdz --sku SHOE-001
+//   options: --detail preview|reduced|medium|full|raw  --ordering sequential|unordered
+//            --sensitivity high  --frames 70  --out <folder>  --no-previews
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { config } from './config.js';
+import { buildManifest } from './manifest.js';
+import { processScan } from './pipeline.js';
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    sku: { type: 'string' },
+    video: { type: 'string', multiple: true, default: [] },
+    'device-model': { type: 'string' },
+    frames: { type: 'string' },
+    detail: { type: 'string', default: 'medium' },
+    ordering: { type: 'string' },
+    sensitivity: { type: 'string', default: 'normal' },
+    out: { type: 'string' },
+    'no-previews': { type: 'boolean', default: false },
+  },
+});
+
+const imagesDir = positionals[0];
+const videos = values.video.map((v) => path.resolve(v));
+const deviceModel = values['device-model'];
+if (!imagesDir && !videos.length && !deviceModel) {
+  console.error('Usage: npm run process -- <photosFolder> --sku <SKU>');
+  console.error('       npm run process -- --video <file.mov> [--video <file2.mov>] --sku <SKU>');
+  console.error('       npm run process -- --device-model <file.usdz> --sku <SKU>');
+  process.exit(1);
+}
+if (values.frames) config.video.targetFrames = Number(values.frames);
+
+const source = imagesDir ?? videos[0] ?? deviceModel;
+const sku = values.sku ?? path.basename(source, path.extname(source));
+const outDir = path.resolve(values.out ?? path.join('output', sku));
+
+try {
+  const report = await processScan({
+    imagesDir: imagesDir && path.resolve(imagesDir),
+    videos,
+    deviceModel: deviceModel && path.resolve(deviceModel),
+    outDir,
+    detail: values.detail,
+    ordering: values.ordering,
+    sensitivity: values.sensitivity,
+    previews: !values['no-previews'],
+  });
+  const manifest = buildManifest({ sku, id: sku }, report.files, report);
+  await fs.writeFile(path.join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  console.log(`\nOutput: ${outDir}`);
+  process.exit(report.quality.pass ? 0 : 3);
+} catch (err) {
+  console.error(`\nFailed: ${err.message}`);
+  process.exit(1);
+}
