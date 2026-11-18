@@ -42,8 +42,43 @@ Written on a Windows PC, so nothing Mac-only has been run yet.
 - Host `viewer/` (e.g. Vercel) and test AR on Android and iPhone. Google's Scene Viewer fallback may not read
   Meshopt/WebP GLBs. If AR fails on Android, also publish an uncompressed `model-ar.glb`.
 - Retailer portal (Next.js + Supabase, Paystack billing). Per-product Open Graph previews need server rendering.
-- iOS capture app (SwiftUI + `ObjectCaptureSession`): device capability report for routing.js, on-device
-  reconstruction for the self-serve tier, and resumable (TUS) uploads, since videos exceed Supabase's 50 MB default.
+- iOS capture app: see the plan below.
+
+## iOS capture app plan
+Goal: a SwiftUI app for sellers and studio staff that captures better input than a phone video, by using Apple
+features the video path can't use. Android sellers and anyone without the app keep using video upload.
+
+Why it beats video upload:
+- Video frames have no depth or gravity data, so Object Capture has to guess real-world scale and which way is up.
+  `ObjectCaptureSession` saves HEIC photos with LiDAR depth maps and the gravity vector, which gives true scale and an
+  upright model, and better results on plain or low-texture products.
+- Guided capture (`ObjectCaptureView`) shows coverage as the seller walks around, takes shots automatically when the
+  view is new and sharp, and warns about moving too fast, poor light or being too close. That means fewer failed scans
+  and less work for the blur filter in `video.js`.
+- Flip passes: `beginNewScanPassAfterFlip()` captures the underside in the same session instead of a second video.
+
+Features, in build order:
+1. **Capability report**: build the `device` object `routing.js` expects (`platform`, `hasLiDAR`, `osMajor`,
+   `supportsObjectCapture` from `ObjectCaptureSession.isSupported`, `thermalState` from `ProcessInfo`,
+   `batteryLevel`/`charging` from `UIDevice`, `freeStorageMB`). Port `chooseRoute` to Swift, or call the backend for
+   the route; the backend validates it either way.
+2. **Guided capture**: `ObjectCaptureSession` + `ObjectCaptureView` (iOS 17+, LiDAR iPhone/iPad Pro) with a
+   seller-friendly flow: place the item, walk around it, flip it, done. On devices without it, fall back to a guided
+   video recording (turn off HDR, slow circle) that feeds the existing video path.
+3. **Uploads**: write photos and a capture checkpoint to `captures/<org_id>/<job_id>/`. Use a background
+   `URLSession` with resumable (TUS) uploads, because captures are large, mobile data is expensive and connections drop.
+   Offer "upload on Wi-Fi only".
+4. **Server handoff**: pass the session's checkpoint directory to the Mac so `PhotogrammetrySession` reuses the
+   on-device work (faster server reconstruction). `scanforge` will need a `--checkpoint` option for this.
+5. **On-device reconstruction** (`device` and `hybrid` routes): run `PhotogrammetrySession` on the phone at
+   `.reduced` detail, show the result straight away, and upload `model.usdz` (it enters the pipeline like
+   `--device-model`).
+6. **Preview and share**: show the result with AR Quick Look / RealityKit before submitting. Once the server
+   finishes, share the viewer link, `spin.mp4` and poster to WhatsApp/Instagram from the share sheet.
+7. **Later**: product photo capture from the same session for listings, and Sign in with Apple.
+
+Open questions: minimum iOS version (17 vs 18), whether studio staff need iPad support, and how much of the
+seller portal belongs in the app versus the web.
 
 ## Conventions
 - Keep Node ESM, no TypeScript build step. Add tests in `pipeline/worker/test/` (`node --test`).
