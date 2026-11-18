@@ -48,4 +48,4 @@ Written on a Windows PC, so nothing Mac-only has been run yet.
 ## Conventions
 - Keep Node ESM, no TypeScript build step. Add tests in `pipeline/worker/test/` (`node --test`).
 - Secrets: the service role key lives only in `pipeline/worker/.env` (gitignored). `viewer/config.js` takes only the anon key.
-- Commit fixes in small commits and push to `origin main` (private repo thatboyjesse/3d-scanner).
+- Commit fixes in small commits on a feature branch and push that branch, not `main` (private repo thatboyjesse/3d-scanner).
