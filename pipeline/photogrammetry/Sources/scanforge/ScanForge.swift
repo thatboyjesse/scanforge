@@ -72,7 +72,9 @@ struct ScanForge: AsyncParsableCommand {
 
         try session.process(requests: [.modelFile(url: outputURL, detail: detail.value)])
 
-        for try await message in session.outputs {
+        // The outputs stream stays open after processing ends (the session can take more
+        // requests), so leave the loop explicitly or the CLI never exits.
+        outputs: for try await message in session.outputs {
             switch message {
             case .requestProgress(_, let fraction):
                 log.progress(fraction)
@@ -94,6 +96,7 @@ struct ScanForge: AsyncParsableCommand {
             case .processingCancelled:
                 failed = true
                 log.error("Processing was cancelled.")
+                break outputs
             case .processingComplete:
                 log.event("complete", [
                     "output": outputURL.path,
@@ -103,6 +106,7 @@ struct ScanForge: AsyncParsableCommand {
                     "skippedSamples": skipped,
                     "ok": !failed,
                 ])
+                break outputs
             default:
                 break // inputComplete, stitchingIncomplete, progress info, future cases
             }
