@@ -14,3 +14,4 @@ xcuserdata/
 *.xcworkspace/xcuserdata/
 Capture-*.zip
 .next/
+/uploads/

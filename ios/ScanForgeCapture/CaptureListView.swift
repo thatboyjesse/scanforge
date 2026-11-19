@@ -12,6 +12,9 @@ struct CaptureListView: View {
     @State private var pendingDelete: DeleteRequest?
     @State private var errorMessage: String?
     @State private var interrupted = Diagnostics.shared.interruptedActivity
+    @State private var sending: Set<Capture.ID> = []
+    @State private var showingMacSettings = false
+    @State private var notice: Notice?
 
     private var models: [Capture] { store.captures.filter(\.hasModel) }
     private var scans: [Capture] { store.captures.filter { !$0.hasModel } }
@@ -43,6 +46,7 @@ struct CaptureListView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
+                        Button("Mac address…", systemImage: "desktopcomputer") { showingMacSettings = true }
                         Button("Share diagnostics", systemImage: "stethoscope") { shareDiagnostics() }
                     } label: {
                         Image(systemName: "ellipsis.circle")
@@ -70,6 +74,17 @@ struct CaptureListView: View {
             } message: { request in
                 Text(request.message)
             }
+            .sheet(isPresented: $showingMacSettings) {
+                MacSettingsView()
+            }
+            .alert(notice?.title ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } }), presenting: notice) { notice in
+                if let link = notice.link {
+                    Link("Open on this iPhone", destination: link)
+                }
+                Button("OK", role: .cancel) {}
+            } message: { notice in
+                Text(notice.message)
+            }
             .alert("Something went wrong", isPresented: .constant(errorMessage != nil)) {
                 Button("OK") { errorMessage = nil }
             } message: {
@@ -85,7 +100,7 @@ struct CaptureListView: View {
             SectionHeader(title: "Models", count: models.count, detail: "Tap to view in 3D and AR")
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
                 ForEach(models) { capture in
-                    ModelCard(capture: capture, metadata: store.metadata(for: capture))
+                    ModelCard(capture: capture, metadata: store.metadata(for: capture), sending: sending.contains(capture.id))
                         .onTapGesture { previewURL = capture.modelURL }
                         .contextMenu { modelMenu(capture) }
                         .overlay(alignment: .topTrailing) {
@@ -149,6 +164,8 @@ struct CaptureListView: View {
     @ViewBuilder
     private func modelMenu(_ capture: Capture) -> some View {
         Button("View in 3D / AR", systemImage: "arkit") { previewURL = capture.modelURL }
+        Button("Send to Mac", systemImage: "desktopcomputer") { sendToMac(capture) }
+            .disabled(sending.contains(capture.id))
         Button("Share capture", systemImage: "square.and.arrow.up") { share(capture) }
         Divider()
         Button("Delete model, keep photos", systemImage: "cube.transparent") {
@@ -190,6 +207,34 @@ struct CaptureListView: View {
                 Diagnostics.shared.error("shareFailed", error, ["id": capture.id])
                 errorMessage = error.localizedDescription
             }
+        }
+    }
+
+    private func sendToMac(_ capture: Capture) {
+        guard MacUpload.baseURL() != nil else {
+            showingMacSettings = true
+            return
+        }
+        sending.insert(capture.id)
+        Diagnostics.shared.log("sendToMac.begin", ["id": capture.id, "mac": MacUpload.address])
+        Task {
+            do {
+                let link = try await MacUpload.send(capture)
+                if var metadata = store.metadata(for: capture) {
+                    metadata.sentToMac = Date()
+                    try? store.save(metadata, for: capture)
+                }
+                Diagnostics.shared.log("sendToMac.end", ["id": capture.id])
+                notice = Notice(
+                    title: "Sent to Mac",
+                    message: "The Mac is cleaning it up and making the web version. It appears in the test bench in about a minute.",
+                    link: link)
+                store.reload()
+            } catch {
+                Diagnostics.shared.error("sendToMac.failed", error, ["id": capture.id])
+                errorMessage = error.localizedDescription
+            }
+            sending.remove(capture.id)
         }
     }
 
@@ -279,14 +324,24 @@ private struct SectionHeader: View {
     }
 }
 
+private struct Notice {
+    let title: String
+    let message: String
+    var link: URL?
+}
+
 private struct ModelCard: View {
     let capture: Capture
     let metadata: CaptureMetadata?
+    var sending = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Thumbnail(url: capture.modelURL, isModel: true)
                 .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    if sending { ProgressView().controlSize(.large) }
+                }
             VStack(alignment: .leading, spacing: 2) {
                 Text(capture.title).font(.subheadline.weight(.semibold))
                 Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -300,7 +355,13 @@ private struct ModelCard: View {
 
     private var detail: String {
         var parts = [ByteCountFormatter.string(fromByteCount: Int64(capture.modelBytes), countStyle: .file)]
-        if let seconds = metadata?.onDevice?.seconds { parts.append("built in \(seconds)s") }
+        if sending {
+            parts.append("sending to Mac…")
+        } else if metadata?.sentToMac != nil {
+            parts.append("sent to Mac")
+        } else if let seconds = metadata?.onDevice?.seconds {
+            parts.append("built in \(seconds)s")
+        }
         return parts.joined(separator: " · ")
     }
 }

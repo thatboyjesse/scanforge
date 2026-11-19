@@ -1,13 +1,31 @@
 import Link from 'next/link';
 import { formatBytes, formatDate, formatDims } from '../lib/format.js';
-import { listScans } from '../lib/scans.js';
+import { headers } from 'next/headers';
+import { lanAddress, listScans } from '../lib/scans.js';
+import { listUploads, logTail } from '../lib/uploads.js';
+import AutoRefresh from './AutoRefresh.js';
 import QcBadge from './QcBadge.js';
+
+const UPLOAD_STATES = {
+  processing: { label: 'Processing…', className: 'none' },
+  done: { label: 'Ready', className: 'pass' },
+  'qc-failed': { label: 'QC fail', className: 'fail' },
+  failed: { label: 'Failed', className: 'fail' },
+};
 
 // Reads the output folders on every request, so new pipeline runs show up on refresh.
 export const dynamic = 'force-dynamic';
 
 export default async function Home() {
   const scans = await listScans();
+  const uploads = await listUploads();
+  const failedLogs = Object.fromEntries(
+    await Promise.all(uploads.filter((u) => u.state === 'failed').map(async (u) => [u.id, await logTail(u.id)])),
+  );
+  const host = (await headers()).get('host') ?? 'localhost:3000';
+  const port = host.includes(':') ? host.split(':').pop() : '80';
+  const ip = lanAddress();
+  const phoneAddress = ip ? `${ip}:${port}` : null;
 
   return (
     <main className="page">
@@ -19,7 +37,40 @@ export default async function Home() {
             viewer at phone, tablet and desktop sizes, embedded, and on your phone in AR.
           </p>
         </div>
+        {phoneAddress && (
+          <div className="address">
+            <span className="muted small">Mac address for the iPhone app</span>
+            <code>{phoneAddress}</code>
+          </div>
+        )}
       </header>
+
+      <AutoRefresh active={uploads.some((u) => u.state === 'processing')} />
+
+      {uploads.length > 0 && (
+        <section className="uploads">
+          <h2>From iPhone</h2>
+          <ul>
+            {uploads.slice(0, 8).map((u) => {
+              const state = UPLOAD_STATES[u.state] ?? UPLOAD_STATES.failed;
+              const ready = u.state === 'done' || u.state === 'qc-failed';
+              return (
+                <li key={u.id}>
+                  <div className="upload-main">
+                    {ready ? <Link href={`/scan/output/${encodeURIComponent(u.id)}`}><strong>{u.id}</strong></Link> : <strong>{u.id}</strong>}
+                    <span className="muted small">
+                      {[u.device, u.photos && `${u.photos} photos`, u.onDeviceSeconds && `built on phone in ${u.onDeviceSeconds}s`,
+                        formatBytes(u.bytes), `received ${formatDate(u.receivedAt)}`].filter(Boolean).join(' · ')}
+                    </span>
+                    {failedLogs[u.id] && <pre className="log">{failedLogs[u.id]}</pre>}
+                  </div>
+                  <span className={`badge ${state.className}`}>{state.label}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       {scans.length === 0 ? (
         <p className="empty">

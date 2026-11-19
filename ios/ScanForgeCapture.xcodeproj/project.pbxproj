@@ -136,6 +136,7 @@
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "ScanForge Capture";
 				INFOPLIST_KEY_NSCameraUsageDescription = "The camera is used to photograph products for 3D scanning.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Built models are sent to the studio Mac over Wi-Fi.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIRequiredDeviceCapabilities = arkit;
@@ -165,6 +166,7 @@
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "ScanForge Capture";
 				INFOPLIST_KEY_NSCameraUsageDescription = "The camera is used to photograph products for 3D scanning.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Built models are sent to the studio Mac over Wi-Fi.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIRequiredDeviceCapabilities = arkit;

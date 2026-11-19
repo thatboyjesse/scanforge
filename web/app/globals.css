@@ -134,3 +134,17 @@ h2 { font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em; color: 
 .files li { display: flex; justify-content: space-between; gap: 10px; }
 
 video { width: 100%; border-radius: 10px; background: #fff; }
+
+/* ---------- iPhone uploads */
+
+.address { display: grid; gap: 2px; text-align: right; }
+.address code { font-size: 18px; font-weight: 600; }
+
+.uploads { margin-bottom: 28px; display: grid; gap: 10px; }
+.uploads ul { list-style: none; padding: 0; margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.uploads li { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 12px 16px; }
+.uploads li + li { border-top: 1px solid var(--line); }
+.upload-main { display: grid; gap: 2px; min-width: 0; }
+.upload-main a { text-decoration: none; }
+.upload-main a:hover { text-decoration: underline; }
+.log { margin: 6px 0 0; font-size: 12px; color: var(--fail); white-space: pre-wrap; max-height: 160px; overflow: auto; }

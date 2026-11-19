@@ -50,6 +50,8 @@ struct CaptureMetadata: Codable {
     var onDevice: OnDeviceResult?
     /// true while capturing; still set if the app died before the photos finished saving.
     var interrupted: Bool?
+    /// Last time the model was sent to the studio Mac over Wi-Fi (temporary, see MacUpload).
+    var sentToMac: Date?
 
     struct OnDeviceResult: Codable {
         var seconds: Int
