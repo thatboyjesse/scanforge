@@ -26,6 +26,9 @@ video/photos ─► pipeline/worker/src/video.js (frames + blur filter)
   Names: the app stores a product name in capture.json (`name`), sent with the upload and passed to `cli.js --name`;
   the bench renames (`PATCH /api/scans/<source>/<sku>`, edits manifest.json only) and deletes scans (`DELETE`, removes
   the output folder and its upload record). Renaming a model already sent from the phone also PATCHes the Mac.
+  Lighting: the bench's lighting panel (presets + sliders) previews live through `window.scanforgeApplyLighting` in
+  viewer.js and saves `lighting` into manifest.json (`PATCH … { lighting }`); viewer.js applies it for shoppers, and
+  cli.js keeps a product's saved name and lighting when it is re-run.
 - `supabase/migrations/`: orgs, members, `scan_jobs` (+ guard trigger, RLS), storage buckets, `view_events` analytics.
 - `pipeline/worker/src/cli.js`: local studio use (`npm run process -- --video x.mov --sku X`, or an iOS app capture zip).
 - `ios/ScanForgeCapture`: SwiftUI capture app (iOS 17+, LiDAR). Guided `ObjectCaptureSession` capture saved with depth +

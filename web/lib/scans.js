@@ -88,16 +88,44 @@ function scanDir(source, sku) {
   return root ? safeJoin(root, sku) : null;
 }
 
-/** Change the product name shown in the viewer. The folder (SKU) stays, so links keep working. */
-export async function renameScan(source, sku, name) {
+async function updateManifest(source, sku, changes) {
   const dir = scanDir(source, sku);
   const file = dir && path.join(dir, 'manifest.json');
   const manifest = file && (await readJson(file));
   if (!manifest) return false;
-  manifest.name = name;
-  manifest.updatedAt = new Date().toISOString();
+  Object.assign(manifest, changes, { updatedAt: new Date().toISOString() });
   await fs.writeFile(file, JSON.stringify(manifest, null, 2));
   return true;
+}
+
+/** Change the product name shown in the viewer. The folder (SKU) stays, so links keep working. */
+export function renameScan(source, sku, name) {
+  return updateManifest(source, sku, { name });
+}
+
+// Same rules as LIGHTING in viewer/viewer.js.
+const LIGHTING_RULES = {
+  environment: (v) => ['neutral', 'legacy'].includes(v),
+  exposure: (v) => typeof v === 'number' && v >= 0.2 && v <= 3,
+  shadowIntensity: (v) => typeof v === 'number' && v >= 0 && v <= 1,
+  shadowSoftness: (v) => typeof v === 'number' && v >= 0 && v <= 1,
+  toneMapping: (v) => ['neutral', 'aces', 'agx'].includes(v),
+};
+
+/** Valid lighting object, or null if anything in it is unknown or out of range. */
+export function cleanLighting(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const out = {};
+  for (const [key, value] of Object.entries(input)) {
+    if (!LIGHTING_RULES[key]?.(value)) return null;
+    out[key] = typeof value === 'number' ? Math.round(value * 100) / 100 : value;
+  }
+  return out;
+}
+
+/** Save the lighting shoppers see (null goes back to the viewer's defaults). */
+export function setScanLighting(source, sku, lighting) {
+  return updateManifest(source, sku, { lighting });
 }
 
 /** Delete a scan's output folder. Only folders with a manifest, so nothing else can be removed. */

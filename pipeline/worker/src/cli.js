@@ -73,8 +73,11 @@ try {
     removeBase: values['remove-base'],
     expectedSizeM: values['size-cm'] ? Number(values['size-cm']) / 100 : null,
   });
-  const name = values.name?.trim() || capture?.metadata?.name?.trim() || sku;
+  // Re-running a product keeps what was set on the bench since (name, lighting).
+  const previous = await fs.readFile(path.join(outDir, 'manifest.json'), 'utf8').then(JSON.parse, () => null);
+  const name = values.name?.trim() || capture?.metadata?.name?.trim() || previous?.name || sku;
   const manifest = buildManifest({ sku, id: sku, product_name: name }, report.files, report);
+  if (previous?.lighting) manifest.lighting = previous.lighting;
   await fs.writeFile(path.join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
   console.log(`\nOutput: ${outDir}`);
   process.exit(report.quality.pass ? 0 : 3);

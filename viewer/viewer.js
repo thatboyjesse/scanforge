@@ -148,6 +148,36 @@ $('embed').addEventListener('click', async () => {
 
 $('ar-launch').addEventListener('click', () => track('ar_click', { once: false }));
 
+// ---------------------------------------------------------------- lighting
+
+// Optional `lighting` in the manifest, set per product on the bench (web/). Anything missing or
+// out of range keeps the defaults in index.html. Shape:
+//   { environment: 'neutral'|'legacy', exposure: 0.2-3, shadowIntensity: 0-1, shadowSoftness: 0-1,
+//     toneMapping: 'neutral'|'aces'|'agx' }
+const range = (min, max) => (v) => (typeof v === 'number' && v >= min && v <= max ? String(v) : null);
+const oneOf = (...allowed) => (v) => (allowed.includes(v) ? v : null);
+const LIGHTING = {
+  environment: ['environment-image', oneOf('neutral', 'legacy')],
+  exposure: ['exposure', range(0.2, 3)],
+  shadowIntensity: ['shadow-intensity', range(0, 1)],
+  shadowSoftness: ['shadow-softness', range(0, 1)],
+  toneMapping: ['tone-mapping', oneOf('neutral', 'aces', 'agx')],
+};
+const DEFAULT_LIGHTING = Object.fromEntries(
+  Object.entries(LIGHTING).map(([key, [attr]]) => [key, viewer.getAttribute(attr)]),
+);
+
+function applyLighting(lighting = {}) {
+  for (const [key, [attr, check]] of Object.entries(LIGHTING)) {
+    const value = check(lighting?.[key]) ?? DEFAULT_LIGHTING[key];
+    if (value == null) viewer.removeAttribute(attr);
+    else viewer.setAttribute(attr, value);
+  }
+}
+
+// The bench previews lighting edits live through this before they are saved.
+window.scanforgeApplyLighting = applyLighting;
+
 // ---------------------------------------------------------------- viewer
 
 viewer.addEventListener('progress', (e) => {
@@ -198,6 +228,7 @@ async function start() {
   $('dims').hidden = !dims;
   $('panel').hidden = false;
 
+  applyLighting(manifest.lighting);
   viewer.alt = `3D model of ${manifest.name}`;
   if (manifest.poster) viewer.poster = manifest.poster;
   if (manifest.usdz) viewer.iosSrc = manifest.usdz;

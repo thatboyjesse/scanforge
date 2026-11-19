@@ -1,5 +1,6 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
 // Viewports to try the viewer at. Embed is the seller's <iframe> snippet (480 px tall, full width).
@@ -11,11 +12,26 @@ const DEVICES = [
   { id: 'embed', label: 'Embed', width: null, height: 480, embed: true },
 ];
 
+// Lighting: the viewer's defaults (viewer/index.html) and seller-friendly starting points.
+const DEFAULT_LIGHTING = { environment: 'neutral', exposure: 1, shadowIntensity: 1, shadowSoftness: 0.8, toneMapping: 'neutral' };
+const PRESETS = [
+  { id: 'studio', label: 'Studio', lighting: DEFAULT_LIGHTING },
+  { id: 'bright', label: 'Bright', lighting: { environment: 'neutral', exposure: 1.35, shadowIntensity: 0.5, shadowSoftness: 1, toneMapping: 'neutral' } },
+  { id: 'soft', label: 'Soft', lighting: { environment: 'neutral', exposure: 1.1, shadowIntensity: 0.6, shadowSoftness: 1, toneMapping: 'agx' } },
+  { id: 'contrast', label: 'Contrast', lighting: { environment: 'legacy', exposure: 1, shadowIntensity: 1, shadowSoftness: 0.3, toneMapping: 'aces' } },
+  { id: 'showroom', label: 'Showroom', lighting: { environment: 'legacy', exposure: 1.15, shadowIntensity: 0.8, shadowSoftness: 0.6, toneMapping: 'agx' } },
+];
+const sameLighting = (a, b) => Object.keys(DEFAULT_LIGHTING).every((k) => a[k] === b[k]);
+
 const STAGE_PADDING = 48;
 const MAX_HEIGHT = 760;
 
-export default function Bench({ viewerPath }) {
+export default function Bench({ viewerPath, source, sku, savedLighting }) {
+  const router = useRouter();
   const [deviceId, setDeviceId] = useState('phone');
+  const [saved, setSaved] = useState({ ...DEFAULT_LIGHTING, ...savedLighting });
+  const [lighting, setLighting] = useState(saved);
+  const lightingRef = useRef(lighting);
   const [reloads, setReloads] = useState(0);
   const [stats, setStats] = useState({});
   const [stageWidth, setStageWidth] = useState(0);
@@ -33,6 +49,26 @@ export default function Bench({ viewerPath }) {
     return () => observer.disconnect();
   }, []);
 
+  // Live preview: push edits into the viewer in the frame (viewer.js exposes scanforgeApplyLighting).
+  const applyLighting = (value) => frameRef.current?.contentWindow?.scanforgeApplyLighting?.(value);
+  useEffect(() => {
+    lightingRef.current = lighting;
+    applyLighting(lighting);
+  }, [lighting]);
+
+  async function saveLighting() {
+    // Default lighting is stored as no lighting, so manifests stay clean.
+    const body = { lighting: sameLighting(lighting, DEFAULT_LIGHTING) ? null : lighting };
+    const res = await fetch(`/api/scans/${source}/${encodeURIComponent(sku)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
+    setSaved(lighting);
+    router.refresh();
+  }
+
   const width = device.width ?? Math.max(stageWidth - STAGE_PADDING, 320);
   const border = device.device ? 20 : 2;
   const scale = stageWidth
@@ -49,6 +85,8 @@ export default function Bench({ viewerPath }) {
 
     const message = doc.getElementById('message');
     const read = () => {
+      // viewer.js applies the saved lighting before the model loads; re-apply unsaved edits on top.
+      applyLighting(lightingRef.current);
       const dims = viewer.getDimensions?.();
       setStats({
         status: 'loaded',
@@ -116,6 +154,94 @@ export default function Bench({ viewerPath }) {
         )}
         {stats.status === 'error' && <span className="error">{stats.error}</span>}
       </div>
+
+      <LightingPanel
+        lighting={lighting}
+        saved={saved}
+        onChange={setLighting}
+        onSave={saveLighting}
+      />
     </section>
+  );
+}
+
+function LightingPanel({ lighting, saved, onChange, onSave }) {
+  const [state, setState] = useState({ busy: false, error: null, savedAt: null });
+  const dirty = !sameLighting(lighting, saved);
+  const set = (key, value) => onChange({ ...lighting, [key]: value });
+  const preset = PRESETS.find((p) => sameLighting(p.lighting, lighting));
+
+  async function save() {
+    setState({ busy: true, error: null, savedAt: null });
+    try {
+      await onSave();
+      setState({ busy: false, error: null, savedAt: Date.now() });
+    } catch (err) {
+      setState({ busy: false, error: err.message, savedAt: null });
+    }
+  }
+
+  return (
+    <section className="lighting">
+      <div className="lighting-head">
+        <h2>Lighting</h2>
+        <span className="muted small">
+          {dirty ? 'Unsaved: only you see this' : state.savedAt ? 'Saved: shoppers see this lighting' : 'What shoppers see'}
+        </span>
+      </div>
+
+      <div className="seg presets" role="group" aria-label="Lighting presets">
+        {PRESETS.map((p) => (
+          <button key={p.id} type="button" aria-pressed={preset?.id === p.id} onClick={() => onChange(p.lighting)}>
+            {p.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="controls">
+        <Slider label="Brightness" min={0.3} max={2.5} step={0.05} value={lighting.exposure}
+          format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => set('exposure', v)} />
+        <Slider label="Shadow strength" min={0} max={1} step={0.05} value={lighting.shadowIntensity}
+          format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => set('shadowIntensity', v)} />
+        <Slider label="Shadow softness" min={0} max={1} step={0.05} value={lighting.shadowSoftness}
+          format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => set('shadowSoftness', v)} />
+
+        <label className="control">
+          <span>Environment</span>
+          <select value={lighting.environment} onChange={(e) => set('environment', e.target.value)}>
+            <option value="neutral">Soft studio</option>
+            <option value="legacy">Bright room (stronger reflections)</option>
+          </select>
+        </label>
+        <label className="control">
+          <span>Colour response</span>
+          <select value={lighting.toneMapping} onChange={(e) => set('toneMapping', e.target.value)}>
+            <option value="neutral">True colour (neutral)</option>
+            <option value="agx">Soft highlights (AgX)</option>
+            <option value="aces">Punchy contrast (ACES)</option>
+          </select>
+        </label>
+      </div>
+
+      <div className="lighting-actions">
+        <button type="button" className="btn primary" onClick={save} disabled={!dirty || state.busy}>
+          {state.busy ? 'Saving…' : 'Save for shoppers'}
+        </button>
+        <button type="button" className="btn" onClick={() => onChange(saved)} disabled={!dirty || state.busy}>
+          Undo changes
+        </button>
+        {state.error && <span className="error small">{state.error}</span>}
+      </div>
+    </section>
+  );
+}
+
+function Slider({ label, min, max, step, value, format, onChange }) {
+  return (
+    <label className="control">
+      <span>{label} <b>{format(value)}</b></span>
+      <input type="range" min={min} max={max} step={step} value={value}
+        onChange={(e) => onChange(Math.round(Number(e.target.value) * 100) / 100)} />
+    </label>
   );
 }

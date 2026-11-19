@@ -49,7 +49,7 @@ export default async function ScanPage({ params }) {
       </header>
 
       <div className="bench">
-        <Bench viewerPath={viewerPath} />
+        <Bench viewerPath={viewerPath} source={scan.source} sku={scan.sku} savedLighting={manifest.lighting} />
 
         <aside className="side">
           <section className="panel">
