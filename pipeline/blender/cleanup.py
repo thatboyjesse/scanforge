@@ -5,7 +5,7 @@ Run headless:
         --input model.usdz --output model.glb --target-tris 100000 \
         --previews frames/ --stats stats.json
 
-Steps: import -> join meshes -> drop floating debris -> merge duplicate verts ->
+Steps: import -> join meshes -> [--remove-base: cut away floor/turntable] -> drop floating debris -> merge duplicate verts ->
 decimate to a triangle budget -> sit on the ground, centred -> export GLB ->
 render turntable frames (transparent PNG) -> write JSON stats.
 """
@@ -29,6 +29,9 @@ def parse_args():
     p.add_argument("--target-tris", type=int, default=100_000)
     p.add_argument("--island-ratio", type=float, default=0.02,
                    help="drop disconnected pieces smaller than this fraction of the largest piece")
+    p.add_argument("--remove-base", action="store_true",
+                   help="cut away a floor/turntable the product was scanned on (experimental: can cut into "
+                        "the product when the floor wraps around it, so check the result)")
     p.add_argument("--previews", help="folder for turntable PNG frames (skipped if omitted)")
     p.add_argument("--frames", type=int, default=36)
     p.add_argument("--resolution", type=int, default=1024)
@@ -73,12 +76,8 @@ def triangle_count(obj):
     return sum(len(p.vertices) - 2 for p in obj.data.polygons)
 
 
-def remove_debris(obj, island_ratio):
-    """Delete small disconnected islands (floating bits of background/turntable)."""
-    bm = bmesh.new()
-    bm.from_mesh(obj.data)
-    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
-
+def find_islands(bm):
+    """Groups of faces connected by edges."""
     remaining = set(bm.faces)
     islands = []
     while remaining:
@@ -93,7 +92,16 @@ def remove_debris(obj, island_ratio):
                         stack.append(linked)
                         island.append(linked)
         islands.append(island)
+    return islands
 
+
+def remove_debris(obj, island_ratio):
+    """Delete small disconnected islands (floating bits of background/turntable)."""
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+
+    islands = find_islands(bm)
     removed = 0
     if len(islands) > 1:
         largest = max(len(i) for i in islands)
@@ -109,6 +117,92 @@ def remove_debris(obj, island_ratio):
     bm.free()
     obj.data.update()
     return removed
+
+
+def find_support_cut(faces, bins=100, jump=3.0, min_kept=0.2):
+    """Height where the product meets a floor or turntable it was scanned on, or None.
+
+    Without depth data Object Capture often keeps the surface under the product, joined to it,
+    so remove_debris can't drop it. Slice the mesh by height and walk down from the top: a
+    support shows up as a cross-section that is suddenly several times wider than the slices
+    just above it. Products that widen gradually (vases, bottles) never jump like that.
+    """
+    coords = [v.co for v in {v for f in faces for v in f.verts}]
+    zs = [c.z for c in coords]
+    lo, hi = min(zs), max(zs)
+    step = (hi - lo) / bins
+    if step <= 0:
+        return None
+
+    slices = [[] for _ in range(bins)]
+    for c in coords:
+        slices[min(bins - 1, int((c.z - lo) / step))].append(c)
+
+    def area(points):
+        # Robust XY footprint: ignore the outer 5% so stray faces don't inflate it.
+        if len(points) < 3:
+            return 0.0
+        xs = sorted(p.x for p in points)
+        ys = sorted(p.y for p in points)
+        k = len(points) // 20
+        return (xs[-1 - k] - xs[k]) * (ys[-1 - k] - ys[k])
+
+    areas = [area(s) for s in slices]
+    for i in range(bins - 4, -1, -1):
+        if (hi - (lo + (i + 1) * step)) < min_kept * (hi - lo):
+            continue  # leave the top of the product (domes, caps) alone
+        above = sorted(areas[i + 1:i + 4])[1]
+        if above > 0 and areas[i] >= jump * above:
+            return lo + (i + 1) * step
+    return None
+
+
+def remove_support(obj):
+    """Cut away the floor/turntable under the product. Returns the cut height above the old base, or None."""
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+
+    # Product + support form the largest piece; look only at that so floaters (bits of wall
+    # or ceiling) can't move the search.
+    islands = find_islands(bm)
+    main = max(islands, key=len)
+    bm.normal_update()
+    cut = find_support_cut(main)
+    if cut is None:
+        bm.free()
+        return None
+    main_coords = [v.co.copy() for v in {v for f in main for v in f.verts}]
+    base = min(c.z for c in main_coords)
+
+    # With the support gone, anything separate from the product is background: drop pieces
+    # lying outside the product's bounding box (plus a 10% margin).
+    product = [c for c in main_coords if c.z >= cut]
+    lo = Vector([min(c[i] for c in product) for i in range(3)])
+    hi = Vector([max(c[i] for c in product) for i in range(3)])
+    margin = (hi - lo) * 0.1
+    lo, hi = lo - margin, hi + margin
+
+    def outside(island):
+        pts = [v.co for f in island for v in f.verts]
+        return any(max(p[i] for p in pts) < lo[i] or min(p[i] for p in pts) > hi[i] for i in range(3))
+
+    stray = [f for island in islands if island is not main and outside(island) for f in island]
+    if stray:
+        bmesh.ops.delete(bm, geom=stray, context="FACES")
+
+    # Slice exactly at the cut so the base is flat, drop everything below, then cap the opening.
+    geom = bm.verts[:] + bm.edges[:] + bm.faces[:]
+    bmesh.ops.bisect_plane(bm, geom=geom, dist=1e-6, plane_co=(0, 0, cut), plane_no=(0, 0, 1), clear_inner=True)
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
+    rim = [e for e in bm.edges if e.is_boundary and all(abs(v.co.z - cut) < 1e-4 for v in e.verts)]
+    if rim:
+        bmesh.ops.holes_fill(bm, edges=rim, sides=0)
+    bm.normal_update()
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+    return cut - base
 
 
 def decimate(obj, target_tris):
@@ -201,6 +295,7 @@ def main():
 
     obj = join_meshes(import_model(args.input))
     tris_in = triangle_count(obj)
+    support_cut = remove_support(obj) if args.remove_base else None
     islands_removed = remove_debris(obj, args.island_ratio)
     decimate(obj, args.target_tris)
     size = ground_and_center(obj)
@@ -213,6 +308,8 @@ def main():
         "trianglesIn": tris_in,
         "trianglesOut": triangle_count(obj),
         "islandsRemoved": islands_removed,
+        # Height of floor/turntable cut from under the product (metres), or null if none found.
+        "supportRemovedMeters": None if support_cut is None else round(support_cut, 4),
         # Blender is Z-up; report as width (x), depth (y), height (z) in metres.
         "sizeMeters": {"x": round(size.x, 4), "y": round(size.y, 4), "z": round(size.z, 4)},
         "materials": len(obj.data.materials),

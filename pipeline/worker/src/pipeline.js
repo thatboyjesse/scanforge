@@ -25,6 +25,7 @@ export async function processScan({
   ordering,
   sensitivity = 'normal',
   previews = true,
+  removeBase = false,
   log = console.log,
 }) {
   const hasCapture = Boolean(imagesDir) || videos.length > 0;
@@ -58,8 +59,11 @@ export async function processScan({
   }
 
   log('Cleaning up in Blender');
-  const cleanupStats = await cleanup(usdz, rawGlb, { previewsDir: previews ? framesDir : undefined });
+  const cleanupStats = await cleanup(usdz, rawGlb, { previewsDir: previews ? framesDir : undefined, removeBase });
   log(`  ${cleanupStats.trianglesIn} -> ${cleanupStats.trianglesOut} triangles, ${cleanupStats.islandsRemoved} debris pieces removed`);
+  if (cleanupStats.supportRemovedMeters != null) {
+    log(`  cut ${cleanupStats.supportRemovedMeters} m of floor/turntable from the base; check the model is whole`);
+  }
 
   log('Optimising GLB');
   const bytes = await optimize(rawGlb, glb);

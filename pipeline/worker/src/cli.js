@@ -7,6 +7,7 @@
 //   npm run process -- --device-model scan.usdz --sku SHOE-001
 //   options: --detail preview|reduced|medium|full|raw  --ordering sequential|unordered
 //            --sensitivity high  --frames 70  --out <folder>  --no-previews
+//            --remove-base   (experimental: cut away a floor/turntable scanned with the product)
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -26,6 +27,7 @@ const { values, positionals } = parseArgs({
     sensitivity: { type: 'string', default: 'normal' },
     out: { type: 'string' },
     'no-previews': { type: 'boolean', default: false },
+    'remove-base': { type: 'boolean', default: false },
   },
 });
 
@@ -54,6 +56,7 @@ try {
     ordering: values.ordering,
     sensitivity: values.sensitivity,
     previews: !values['no-previews'],
+    removeBase: values['remove-base'],
   });
   const manifest = buildManifest({ sku, id: sku }, report.files, report);
   await fs.writeFile(path.join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
