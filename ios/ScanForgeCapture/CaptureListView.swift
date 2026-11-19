@@ -60,7 +60,11 @@ struct CaptureListView: View {
                     Button("New capture", systemImage: "camera.viewfinder") { capturing = true }
                 }
             }
-            .refreshable { store.reload() }
+            .refreshable {
+                store.reload()
+                await syncThumbnails()
+            }
+            .task { await syncThumbnails() }
             .fullScreenCover(isPresented: $capturing) {
                 CaptureView { _ in capturing = false }
             }
@@ -311,6 +315,17 @@ struct CaptureListView: View {
         }
     }
 
+    /// Pull lit thumbnails made on the bench for captures that are on the Mac.
+    private func syncThumbnails() async {
+        let sent = store.captures.filter { store.metadata(for: $0)?.sentToMac != nil }
+        guard !sent.isEmpty, MacUpload.baseURL() != nil else { return }
+        let updated = await withTaskGroup(of: Bool.self) { group in
+            for capture in sent { group.addTask { await MacUpload.syncThumbnail(for: capture) } }
+            return await group.reduce(false) { $0 || $1 }
+        }
+        if updated { store.reload() }
+    }
+
     /// For models built before builds were sharpened automatically.
     private func sharpen(_ capture: Capture) {
         sending[capture.id] = Transfer(phase: .preparing, label: "Sharpening texture…")
@@ -444,6 +459,7 @@ struct CaptureListView: View {
         Task {
             do {
                 try await OnDeviceReconstruction.build(capture) { building[capture.id] = $0 }
+                try? FileManager.default.removeItem(at: capture.thumbnailURL) // was a shot of the previous model
                 if var metadata = store.metadata(for: capture) {
                     metadata.sharpened = true
                     try? store.save(metadata, for: capture)
@@ -553,7 +569,7 @@ private struct ModelCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Thumbnail(url: capture.modelURL, isModel: true)
+            Thumbnail(url: capture.hasThumbnail ? capture.thumbnailURL : capture.modelURL, isModel: true)
                 .aspectRatio(1, contentMode: .fit)
             VStack(alignment: .leading, spacing: 2) {
                 Text(metadata?.name ?? capture.title).font(.subheadline.weight(.semibold)).lineLimit(1)

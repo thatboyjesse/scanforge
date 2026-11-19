@@ -66,6 +66,23 @@ export default function Bench({ viewerPath, source, sku, savedLighting }) {
     });
     if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
     setSaved(lighting);
+    // Re-shoot the thumbnail so cards show the new lighting (same angle as before).
+    await updateThumbnail();
+  }
+
+  /** Snapshot the viewer in the frame and save it as the product thumbnail. */
+  async function updateThumbnail({ currentView = false } = {}) {
+    const snapshot = frameRef.current?.contentWindow?.scanforgeSnapshot;
+    if (!snapshot) throw new Error('The viewer has not loaded yet.');
+    const { dataUrl, orbit } = await snapshot(currentView ? { orbit: 'current' } : {});
+    const png = await (await fetch(dataUrl)).blob();
+    const query = orbit ? `?orbit=${encodeURIComponent(orbit)}` : '';
+    const res = await fetch(`/api/scans/${source}/${encodeURIComponent(sku)}/thumbnail${query}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'image/png' },
+      body: png,
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
     router.refresh();
   }
 
@@ -160,33 +177,35 @@ export default function Bench({ viewerPath, source, sku, savedLighting }) {
         saved={saved}
         onChange={setLighting}
         onSave={saveLighting}
+        onThumbnail={() => updateThumbnail({ currentView: true })}
       />
     </section>
   );
 }
 
-function LightingPanel({ lighting, saved, onChange, onSave }) {
-  const [state, setState] = useState({ busy: false, error: null, savedAt: null });
+function LightingPanel({ lighting, saved, onChange, onSave, onThumbnail }) {
+  const [state, setState] = useState({ busy: false, error: null, savedAt: null, note: null });
   const dirty = !sameLighting(lighting, saved);
   const set = (key, value) => onChange({ ...lighting, [key]: value });
   const preset = PRESETS.find((p) => sameLighting(p.lighting, lighting));
 
-  async function save() {
-    setState({ busy: true, error: null, savedAt: null });
+  async function run(action, note) {
+    setState({ busy: true, error: null, savedAt: null, note: null });
     try {
-      await onSave();
-      setState({ busy: false, error: null, savedAt: Date.now() });
+      await action();
+      setState({ busy: false, error: null, savedAt: Date.now(), note });
     } catch (err) {
-      setState({ busy: false, error: err.message, savedAt: null });
+      setState({ busy: false, error: err.message, savedAt: null, note: null });
     }
   }
+  const save = () => run(onSave, 'Saved: shoppers see this lighting, thumbnail updated');
 
   return (
     <section className="lighting">
       <div className="lighting-head">
         <h2>Lighting</h2>
         <span className="muted small">
-          {dirty ? 'Unsaved: only you see this' : state.savedAt ? 'Saved: shoppers see this lighting' : 'What shoppers see'}
+          {dirty ? 'Unsaved: only you see this' : state.note ?? 'What shoppers see'}
         </span>
       </div>
 
@@ -229,6 +248,11 @@ function LightingPanel({ lighting, saved, onChange, onSave }) {
         </button>
         <button type="button" className="btn" onClick={() => onChange(saved)} disabled={!dirty || state.busy}>
           Undo changes
+        </button>
+        <button type="button" className="btn" disabled={dirty || state.busy}
+          title={dirty ? 'Save the lighting first' : 'Rotate the preview to the angle you want, then click'}
+          onClick={() => run(onThumbnail, 'Thumbnail updated from the current view')}>
+          Use this view as thumbnail
         </button>
         {state.error && <span className="error small">{state.error}</span>}
       </div>

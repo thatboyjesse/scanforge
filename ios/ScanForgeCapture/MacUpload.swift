@@ -180,6 +180,52 @@ enum MacUpload {
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
     }
 
+    /// Save the lit product shot as the Mac's thumbnail (keeps the Mac's saved camera angle).
+    static func setThumbnail(_ png: Data, for capture: Capture) async throws {
+        guard let base = baseURL() else { return }
+        var request = URLRequest(url: base.appendingPathComponent("api/scans/output/\(capture.id)/thumbnail"))
+        request.httpMethod = "PUT"
+        request.setValue("image/png", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 30
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await URLSession.shared.upload(for: request, from: png)
+        } catch {
+            throw unreachable(base, error)
+        }
+        try check(response, data)
+    }
+
+    /// Bring a thumbnail made on the bench down to the phone, if the Mac's is newer than ours.
+    /// Quiet: returns false on any problem (Mac off, other Wi-Fi, no thumbnail).
+    static func syncThumbnail(for capture: Capture) async -> Bool {
+        guard let base = baseURL() else { return false }
+        let folder = base.appendingPathComponent("files/output/\(capture.id)")
+        var request = URLRequest(url: folder.appendingPathComponent("manifest.json"))
+        request.timeoutInterval = 4
+        struct Manifest: Decodable { let thumbnail: String?; let updatedAt: String? }
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let manifest = try? JSONDecoder().decode(Manifest.self, from: data),
+              let name = manifest.thumbnail
+        else { return false }
+
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let remoteDate = manifest.updatedAt.flatMap { formatter.date(from: $0) } ?? .distantFuture
+        let localDate = (try? capture.thumbnailURL.resourceValues(forKeys: [.contentModificationDateKey]))?
+            .contentModificationDate ?? .distantPast
+        guard remoteDate > localDate else { return false }
+
+        var imageRequest = URLRequest(url: folder.appendingPathComponent(name))
+        imageRequest.timeoutInterval = 15
+        guard let (png, imageResponse) = try? await URLSession.shared.data(for: imageRequest),
+              (imageResponse as? HTTPURLResponse)?.statusCode == 200,
+              png.starts(with: [0x89, 0x50, 0x4E, 0x47])
+        else { return false }
+        return (try? png.write(to: capture.thumbnailURL, options: .atomic)) != nil
+    }
+
     /// Rename a capture already sent to the Mac (its bench copy in output/<id>/).
     static func rename(_ capture: Capture, to name: String) async throws {
         guard let base = baseURL() else { return }

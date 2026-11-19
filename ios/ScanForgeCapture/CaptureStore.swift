@@ -13,6 +13,9 @@ struct Capture: Identifiable, Hashable {
     var imagesDir: URL { folder.appendingPathComponent("Images", isDirectory: true) }
     var metadataURL: URL { folder.appendingPathComponent("capture.json") }
     var modelURL: URL { folder.appendingPathComponent("model.usdz") }
+    /// Lit product shot from the web viewer (Lighting screen, or synced from the Mac's bench).
+    var thumbnailURL: URL { folder.appendingPathComponent("thumbnail.png") }
+    var hasThumbnail: Bool { FileManager.default.fileExists(atPath: thumbnailURL.path) }
     var checkpointDir: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Checkpoints/\(id)", isDirectory: true)
@@ -109,6 +112,7 @@ final class CaptureStore {
     func deleteModel(of capture: Capture) {
         Diagnostics.shared.log("deleteModel", ["id": capture.id])
         try? FileManager.default.removeItem(at: capture.modelURL)
+        try? FileManager.default.removeItem(at: capture.thumbnailURL)
         reload()
     }
 

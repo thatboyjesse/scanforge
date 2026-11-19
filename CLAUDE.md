@@ -35,6 +35,10 @@ video/photos ─► pipeline/worker/src/video.js (frames + blur filter)
   Downloads (`web/lib/downloads.js`, `GET /api/scans/<source>/<sku>/download?format=zip|full|glb|usdz`, also in the app's
   Download menu): files named after the product; `full` is `model-full.glb` (the cleaned, uncompressed GLB the pipeline
   now keeps, not published to the bucket) or, for older scans, made once from model.glb by `decompress()` in steps.js.
+  Thumbnails: saving lighting (bench or app) re-shoots a lit product shot with `window.scanforgeSnapshot` (viewer.js,
+  renders at ~1024 px; the element must stay on screen or model-viewer stops drawing) and `PUT …/thumbnail` stores it
+  as thumbnail.png (+ `thumbnailOrbit` from "Use this view as thumbnail"). Bench cards, the viewer's poster and the
+  app's model cards use it; the app syncs bench-made thumbnails on launch and pull-to-refresh.
   Gotcha: the dev server often keeps stale copies of `web/lib/*.js` after edits; restart `npm run dev`.
 - `supabase/migrations/`: orgs, members, `scan_jobs` (+ guard trigger, RLS), storage buckets, `view_events` analytics.
 - `pipeline/worker/src/cli.js`: local studio use (`npm run process -- --video x.mov --sku X`, or an iOS app capture zip).
@@ -47,6 +51,7 @@ video/photos ─► pipeline/worker/src/video.js (frames + blur filter)
   `TextureSharpener.swift` rewrites model.usdz with an unsharp mask on the colour texture after each build (own USDZ
   zip writer: stored, 64-byte aligned; passes usdchecker). Capture adds Close-up shots (`requestImageCapture`) and
   over-capture (extra photos for Mac builds).
+  App icon: `ios/AppIcon/make-icons.mjs` renders light/dark/tinted PNGs into `Assets.xcassets/AppIcon.appiconset`.
   Crash/error tracking (`Diagnostics.swift`, no third-party service): `Documents/Diagnostics/` holds `app.log` (JSON lines),
   `activity.json` (left behind if the app dies mid-capture/build) and MetricKit crash reports. Users share it from the ⋯ menu,
   or pull it over USB: `xcrun devicectl device copy from --device <udid> --domain-type appDataContainer

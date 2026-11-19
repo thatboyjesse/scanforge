@@ -149,3 +149,22 @@ export async function deleteScan(source, sku) {
   await fs.rm(dir, { recursive: true, force: true });
   return true;
 }
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+export const MAX_THUMBNAIL_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Save the lit product shot (a PNG from the viewer's scanforgeSnapshot) as thumbnail.png. `orbit`
+ * remembers a camera angle someone chose, so later lighting changes reshoot from the same angle;
+ * undefined keeps the previous one, null clears it.
+ */
+export async function setThumbnail(source, sku, png, orbit) {
+  if (!png.subarray(0, 8).equals(PNG_SIGNATURE)) return 'not-png';
+  const dir = scanDir(source, sku);
+  if (!dir || !(await readJson(path.join(dir, 'manifest.json')))) return 'not-found';
+  await fs.writeFile(path.join(dir, 'thumbnail.png'), png);
+  const changes = { thumbnail: 'thumbnail.png' };
+  if (orbit !== undefined) changes.thumbnailOrbit = orbit;
+  await updateManifest(source, sku, changes);
+  return 'ok';
+}

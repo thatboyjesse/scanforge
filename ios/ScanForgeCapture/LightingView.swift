@@ -15,6 +15,7 @@ struct LightingView: View {
     @State private var modelLoaded = false
     @State private var saving = false
     @State private var errorMessage: String?
+    @State private var bridge = ViewerBridge()
 
     private enum Preview: Equatable {
         case checking
@@ -61,7 +62,7 @@ struct LightingView: View {
             ProgressView("Connecting to the Mac…")
         case .ready(let url):
             ZStack {
-                ViewerWebView(url: url, lighting: lighting, onModelLoaded: { modelLoaded = true })
+                ViewerWebView(url: url, lighting: lighting, bridge: bridge, onModelLoaded: { modelLoaded = true })
                 if !modelLoaded {
                     ProgressView("Loading the web viewer…")
                         .padding(12)
@@ -163,9 +164,15 @@ struct LightingView: View {
         Task {
             do {
                 try store.setLighting(lighting, for: capture)
-                // Already on the Mac: update the shopper-facing manifest too.
+                // Already on the Mac: update the shopper-facing manifest, then re-shoot the thumbnail
+                // in the new lighting for the app's cards and the bench.
                 if case .ready = preview {
                     try await MacUpload.setLighting(lighting, for: capture)
+                    if modelLoaded, let png = try? await bridge.snapshot() {
+                        try? png.write(to: capture.thumbnailURL, options: .atomic)
+                        try await MacUpload.setThumbnail(png, for: capture)
+                        store.reload()
+                    }
                 }
                 saved = lighting
                 dismiss()
@@ -177,11 +184,26 @@ struct LightingView: View {
     }
 }
 
+/// Lets the Lighting screen ask the web viewer for a product shot (window.scanforgeSnapshot).
+@MainActor
+final class ViewerBridge {
+    weak var webView: WKWebView?
+
+    func snapshot() async throws -> Data? {
+        guard let webView else { return nil }
+        let result = try await webView.callAsyncJavaScript(
+            "return (await window.scanforgeSnapshot()).dataUrl", contentWorld: .page)
+        guard let dataURL = result as? String, let comma = dataURL.firstIndex(of: ",") else { return nil }
+        return Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...]))
+    }
+}
+
 /// The real web viewer in a WKWebView; lighting edits are pushed in with the same hook the bench uses
 /// (window.scanforgeApplyLighting in viewer.js).
 private struct ViewerWebView: UIViewRepresentable {
     let url: URL
     let lighting: Lighting
+    let bridge: ViewerBridge
     let onModelLoaded: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onModelLoaded: onModelLoaded) }
@@ -195,6 +217,7 @@ private struct ViewerWebView: UIViewRepresentable {
         webView.backgroundColor = .clear
         webView.scrollView.isScrollEnabled = false
         context.coordinator.lighting = lighting
+        bridge.webView = webView
         webView.load(URLRequest(url: url))
         return webView
     }

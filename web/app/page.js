@@ -101,8 +101,8 @@ export default async function Home() {
               <DeleteScanButton source={scan.source} sku={scan.sku} name={scan.manifest.name} afterDelete="refresh" compact />
               <Link href={`/scan/${scan.source}/${encodeURIComponent(scan.sku)}`} className="card">
                 <div className="thumb">
-                  {scan.manifest.poster
-                    ? <img src={`${scan.base}/${scan.manifest.poster}`} alt="" loading="lazy" />
+                  {scan.manifest.thumbnail || scan.manifest.poster
+                    ? <img src={`${scan.base}/${scan.manifest.thumbnail ?? scan.manifest.poster}?v=${encodeURIComponent(scan.updatedAt)}`} alt="" loading="lazy" />
                     : <span className="muted small">No poster</span>}
                 </div>
                 <div className="card-body">
