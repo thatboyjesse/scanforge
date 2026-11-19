@@ -10,6 +10,7 @@
 //            --sensitivity high  --frames 70  --out <folder>  --no-previews
 //            --remove-base   (experimental: cut away a floor/turntable scanned with the product)
 //            --size-cm 15    (real longest side; the model is rescaled to match)
+//            --name "Gold controller"   (product name in the manifest; default: the app capture's name, else the SKU)
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -32,6 +33,7 @@ const { values, positionals } = parseArgs({
     'no-previews': { type: 'boolean', default: false },
     'remove-base': { type: 'boolean', default: false },
     'size-cm': { type: 'string' },
+    name: { type: 'string' },
   },
 });
 
@@ -71,7 +73,8 @@ try {
     removeBase: values['remove-base'],
     expectedSizeM: values['size-cm'] ? Number(values['size-cm']) / 100 : null,
   });
-  const manifest = buildManifest({ sku, id: sku }, report.files, report);
+  const name = values.name?.trim() || capture?.metadata?.name?.trim() || sku;
+  const manifest = buildManifest({ sku, id: sku, product_name: name }, report.files, report);
   await fs.writeFile(path.join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
   console.log(`\nOutput: ${outDir}`);
   process.exit(report.quality.pass ? 0 : 3);

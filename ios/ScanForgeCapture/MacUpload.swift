@@ -51,6 +51,18 @@ enum MacUpload {
         }
     }
 
+    /// Rename a capture already sent to the Mac (its bench copy in output/<id>/).
+    static func rename(_ capture: Capture, to name: String) async throws {
+        guard let base = baseURL() else { return }
+        var request = URLRequest(url: base.appendingPathComponent("api/scans/output/\(capture.id)"))
+        request.httpMethod = "PATCH"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["name": name])
+        request.timeoutInterval = 10
+        let (data, response) = try await send(request, to: base)
+        try check(response, data)
+    }
+
     /// "Test connection": returns the Mac's name.
     static func ping(_ address: String) async throws -> String {
         guard let base = baseURL(address) else { throw Failure(errorDescription: "Enter the Mac's address first.") }

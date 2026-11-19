@@ -16,6 +16,8 @@ struct CaptureListView: View {
     @State private var sending: [Capture.ID: Double] = [:]
     @State private var showingMacSettings = false
     @State private var notice: Notice?
+    @State private var renaming: Capture?
+    @State private var newName = ""
 
     private var models: [Capture] { store.captures.filter(\.hasModel) }
     private var scans: [Capture] { store.captures.filter { !$0.hasModel } }
@@ -74,6 +76,14 @@ struct CaptureListView: View {
                 Button(request.buttonLabel, role: .destructive) { delete(request) }
             } message: { request in
                 Text(request.message)
+            }
+            .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { capture in
+                TextField("Product name", text: $newName)
+                    .textInputAutocapitalization(.words)
+                Button("Save") { rename(capture, to: newName) }
+                Button("Cancel", role: .cancel) {}
+            } message: { capture in
+                Text("Shown in the app and as the product name on the web viewer. Captured \(capture.title).")
             }
             .sheet(isPresented: $showingMacSettings) {
                 MacSettingsView()
@@ -173,6 +183,7 @@ struct CaptureListView: View {
     @ViewBuilder
     private func modelMenu(_ capture: Capture) -> some View {
         Button("View in 3D / AR", systemImage: "arkit") { previewURL = capture.modelURL }
+        Button("Rename", systemImage: "pencil") { startRename(capture) }
         Button("Send model to Mac", systemImage: "desktopcomputer") { sendToMac(capture, .model) }
             .disabled(sending[capture.id] != nil)
         Button("Share capture", systemImage: "square.and.arrow.up") { share(capture) }
@@ -188,6 +199,7 @@ struct CaptureListView: View {
     @ViewBuilder
     private func scanMenu(_ capture: Capture) -> some View {
         Button("Build on iPhone", systemImage: "cube") { build(capture) }
+        Button("Rename", systemImage: "pencil") { startRename(capture) }
         Button("Send photos to Mac", systemImage: "desktopcomputer") { sendToMac(capture, .photos) }
             .disabled(sending[capture.id] != nil)
         Button("Share capture", systemImage: "square.and.arrow.up") { share(capture) }
@@ -217,6 +229,30 @@ struct CaptureListView: View {
             } catch {
                 Diagnostics.shared.error("shareFailed", error, ["id": capture.id])
                 errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func startRename(_ capture: Capture) {
+        newName = store.metadata(for: capture)?.name ?? ""
+        renaming = capture
+    }
+
+    private func rename(_ capture: Capture, to name: String) {
+        do {
+            try store.rename(capture, to: name)
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        // Already on the Mac? Rename the bench copy too (best effort; the next send carries it anyway).
+        guard store.metadata(for: capture)?.sentToMac != nil else { return }
+        let finalName = store.displayName(for: capture)
+        Task {
+            do {
+                try await MacUpload.rename(capture, to: finalName)
+            } catch {
+                Diagnostics.shared.error("renameOnMac.failed", error, ["id": capture.id])
             }
         }
     }
@@ -363,7 +399,7 @@ private struct ModelCard: View {
                     if sending { ProgressView().controlSize(.large) }
                 }
             VStack(alignment: .leading, spacing: 2) {
-                Text(capture.title).font(.subheadline.weight(.semibold))
+                Text(metadata?.name ?? capture.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                 Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             .padding(10)
@@ -375,6 +411,7 @@ private struct ModelCard: View {
 
     private var detail: String {
         var parts = [ByteCountFormatter.string(fromByteCount: Int64(capture.modelBytes), countStyle: .file)]
+        if metadata?.name != nil { parts.insert(capture.title, at: 0) }
         if sending {
             parts.append("sending to Mac…")
         } else if metadata?.sentToMac != nil {
@@ -399,7 +436,7 @@ private struct ScanRow: View {
                 .frame(width: 60, height: 60)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 3) {
-                Text(capture.title).font(.subheadline.weight(.semibold))
+                Text(metadata?.name ?? capture.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                 Text(summary).font(.caption).foregroundStyle(.secondary)
                 if interrupted {
                     Label("Interrupted while saving", systemImage: "exclamationmark.triangle.fill")
@@ -432,6 +469,7 @@ private struct ScanRow: View {
 
     private var summary: String {
         var parts = ["\(capture.imageCount) photos"]
+        if metadata?.name != nil { parts.insert(capture.title, at: 0) }
         if let passes = metadata?.passes { parts.append("\(passes) pass\(passes == 1 ? "" : "es")") }
         if metadata?.sentToMac != nil { parts.append("photos sent to Mac") }
         return parts.joined(separator: " · ")

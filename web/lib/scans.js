@@ -80,3 +80,30 @@ export function lanAddress() {
   }
   return null;
 }
+
+export const MAX_NAME = 120;
+
+function scanDir(source, sku) {
+  const root = sources[source];
+  return root ? safeJoin(root, sku) : null;
+}
+
+/** Change the product name shown in the viewer. The folder (SKU) stays, so links keep working. */
+export async function renameScan(source, sku, name) {
+  const dir = scanDir(source, sku);
+  const file = dir && path.join(dir, 'manifest.json');
+  const manifest = file && (await readJson(file));
+  if (!manifest) return false;
+  manifest.name = name;
+  manifest.updatedAt = new Date().toISOString();
+  await fs.writeFile(file, JSON.stringify(manifest, null, 2));
+  return true;
+}
+
+/** Delete a scan's output folder. Only folders with a manifest, so nothing else can be removed. */
+export async function deleteScan(source, sku) {
+  const dir = scanDir(source, sku);
+  if (!dir || dir === sources[source] || !(await readJson(path.join(dir, 'manifest.json')))) return false;
+  await fs.rm(dir, { recursive: true, force: true });
+  return true;
+}

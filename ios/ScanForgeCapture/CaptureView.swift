@@ -209,7 +209,7 @@ struct CaptureView: View {
 
     private func saveMetadata(for capture: Capture, interrupted: Bool) {
         let metadata = CaptureMetadata(
-            createdAt: Date(), app: appVersion, device: .current(),
+            createdAt: Date(), app: CaptureMetadata.appVersion, device: .current(),
             shots: capture.imageCount, passes: passes, onDevice: nil,
             interrupted: interrupted ? true : nil)
         do {
@@ -217,10 +217,5 @@ struct CaptureView: View {
         } catch {
             Diagnostics.shared.error("capture.saveMetadataFailed", error, ["id": capture.id])
         }
-    }
-
-    private var appVersion: String {
-        let info = Bundle.main.infoDictionary
-        return "ScanForgeCapture \(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
     }
 }

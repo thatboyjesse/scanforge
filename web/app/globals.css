@@ -151,3 +151,29 @@ video { width: 100%; border-radius: 10px; background: #fff; }
 .upload-main a { text-decoration: none; }
 .upload-main a:hover { text-decoration: underline; }
 .log { margin: 6px 0 0; font-size: 12px; color: var(--fail); white-space: pre-wrap; max-height: 160px; overflow: auto; }
+
+/* ---------- rename / delete */
+
+.title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.name-input {
+  font: inherit; font-size: 22px; font-weight: 700; color: var(--text); background: var(--surface);
+  border: 1px solid var(--accent); border-radius: 10px; padding: 4px 10px; min-width: min(420px, 100%);
+}
+.small-btn { padding: 4px 10px; font-size: 13px; }
+.btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.btn.danger { color: var(--fail); }
+.btn.danger:hover { border-color: var(--fail); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.error { color: var(--fail); }
+.header-actions { display: flex; align-items: center; gap: 12px; }
+
+.card-wrap { position: relative; }
+.card-delete {
+  position: absolute; top: 8px; right: 8px; z-index: 1; width: 32px; height: 32px; border-radius: 50%;
+  border: 1px solid var(--line); background: var(--surface); color: var(--muted); cursor: pointer;
+  display: grid; place-items: center; opacity: 0; transition: opacity 0.15s;
+}
+.card-delete svg { width: 16px; height: 16px; fill: currentColor; }
+.card-wrap:hover .card-delete, .card-delete:focus-visible { opacity: 1; }
+.card-delete:hover { color: var(--fail); border-color: var(--fail); }
+@media (hover: none) { .card-delete { opacity: 1; } }

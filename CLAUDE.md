@@ -23,6 +23,9 @@ video/photos ─► pipeline/worker/src/video.js (frames + blur filter)
   model.usdz + capture.json, cleanup only via `--device-model`) or "Send photos to Mac" (unbuilt scans,
   `kind=photos`, Images/ + capture.json, full Mac reconstruction).
   No auth; replace with Supabase storage uploads (iOS plan step 3).
+  Names: the app stores a product name in capture.json (`name`), sent with the upload and passed to `cli.js --name`;
+  the bench renames (`PATCH /api/scans/<source>/<sku>`, edits manifest.json only) and deletes scans (`DELETE`, removes
+  the output folder and its upload record). Renaming a model already sent from the phone also PATCHes the Mac.
 - `supabase/migrations/`: orgs, members, `scan_jobs` (+ guard trigger, RLS), storage buckets, `view_events` analytics.
 - `pipeline/worker/src/cli.js`: local studio use (`npm run process -- --video x.mov --sku X`, or an iOS app capture zip).
 - `ios/ScanForgeCapture`: SwiftUI capture app (iOS 17+, LiDAR). Guided `ObjectCaptureSession` capture saved with depth +

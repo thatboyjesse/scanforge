@@ -52,6 +52,13 @@ struct CaptureMetadata: Codable {
     var interrupted: Bool?
     /// Last time the model was sent to the studio Mac over Wi-Fi (temporary, see MacUpload).
     var sentToMac: Date?
+    /// Product name the seller gave it; becomes the viewer's product name on the Mac.
+    var name: String?
+
+    static var appVersion: String {
+        let info = Bundle.main.infoDictionary
+        return "ScanForgeCapture \(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
+    }
 
     struct OnDeviceResult: Codable {
         var seconds: Int
@@ -98,6 +105,24 @@ final class CaptureStore {
     func deleteModel(of capture: Capture) {
         Diagnostics.shared.log("deleteModel", ["id": capture.id])
         try? FileManager.default.removeItem(at: capture.modelURL)
+        reload()
+    }
+
+    /// The seller's name for it, or the capture date.
+    func displayName(for capture: Capture) -> String {
+        metadata(for: capture)?.name ?? capture.title
+    }
+
+    /// Save a product name (empty clears it). Captures cut short before capture.json was written
+    /// get a minimal one so the name has somewhere to live.
+    func rename(_ capture: Capture, to name: String) throws {
+        let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+        var metadata = metadata(for: capture) ?? CaptureMetadata(
+            createdAt: Date(), app: CaptureMetadata.appVersion, device: .current(),
+            shots: capture.imageCount, passes: 1, onDevice: nil, interrupted: true)
+        metadata.name = trimmed.isEmpty ? nil : trimmed
+        try save(metadata, for: capture)
+        Diagnostics.shared.log("rename", ["id": capture.id, "name": trimmed])
         reload()
     }
 

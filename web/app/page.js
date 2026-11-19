@@ -6,6 +6,7 @@ import { lanAddress, listScans } from '../lib/scans.js';
 import { listUploads, logTail } from '../lib/uploads.js';
 import AutoRefresh from './AutoRefresh.js';
 import QcBadge from './QcBadge.js';
+import { DeleteScanButton } from './ScanActions.js';
 
 const UPLOAD_STATES = {
   processing: { label: 'Processing…', className: 'none' },
@@ -65,7 +66,7 @@ export default async function Home() {
               return (
                 <li key={u.id}>
                   <div className="upload-main">
-                    {ready ? <Link href={`/scan/output/${encodeURIComponent(u.id)}`}><strong>{u.id}</strong></Link> : <strong>{u.id}</strong>}
+                    {ready ? <Link href={`/scan/output/${encodeURIComponent(u.id)}`}><strong>{u.name ?? u.id}</strong></Link> : <strong>{u.name ?? u.id}</strong>}
                     <span className="muted small">
                       {[u.kind === 'photos' ? 'photos, building on Mac' : 'phone model', u.device, u.photos && `${u.photos} photos`,
                         u.kind !== 'photos' && u.onDeviceSeconds && `built on phone in ${u.onDeviceSeconds}s`,
@@ -88,7 +89,8 @@ export default async function Home() {
       ) : (
         <ul className="grid">
           {scans.map((scan) => (
-            <li key={`${scan.source}/${scan.sku}`}>
+            <li key={`${scan.source}/${scan.sku}`} className="card-wrap">
+              <DeleteScanButton source={scan.source} sku={scan.sku} name={scan.manifest.name} afterDelete="refresh" compact />
               <Link href={`/scan/${scan.source}/${encodeURIComponent(scan.sku)}`} className="card">
                 <div className="thumb">
                   {scan.manifest.poster

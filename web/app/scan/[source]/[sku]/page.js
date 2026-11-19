@@ -5,6 +5,7 @@ import QRCode from 'qrcode';
 import { formatBytes, formatDate, formatDims } from '../../../../lib/format.js';
 import { getScan, lanAddress } from '../../../../lib/scans.js';
 import QcBadge from '../../../QcBadge.js';
+import { DeleteScanButton, EditableName } from '../../../ScanActions.js';
 import Bench from './Bench.js';
 
 export const dynamic = 'force-dynamic';
@@ -36,12 +37,15 @@ export default async function ScanPage({ params }) {
       <header className="top">
         <div>
           <Link href="/" className="back">← All scans</Link>
-          <h1 style={{ marginTop: 6 }}>{manifest.name}</h1>
+          <EditableName source={scan.source} sku={scan.sku} name={manifest.name} />
           <p className="muted small">
             {scan.source === 'worker' ? 'pipeline/worker/output' : 'output'}/{scan.sku} · updated {formatDate(scan.updatedAt)}
           </p>
         </div>
-        <QcBadge report={report} />
+        <div className="header-actions">
+          <QcBadge report={report} />
+          <DeleteScanButton source={scan.source} sku={scan.sku} name={manifest.name} />
+        </div>
       </header>
 
       <div className="bench">

@@ -80,9 +80,13 @@ export async function receiveUpload(id, kind, request) {
   const metaFile = await findEntry(unpacked, 'capture.json', (e) => e.isFile());
   const capture = metaFile ? JSON.parse(await fs.readFile(metaFile, 'utf8').catch(() => 'null')) : null;
 
+  const name = typeof capture?.name === 'string' ? capture.name.trim().slice(0, 120) : '';
+  if (name) input.push('--name', name);
+
   const status = {
     state: 'processing',
     kind,
+    name: name || null,
     receivedAt: new Date().toISOString(),
     bytes: (await fs.stat(zip)).size,
     device: capture?.device?.model ?? null,
@@ -118,3 +122,8 @@ function startPipeline(id, input, status) {
 }
 
 export const macName = () => os.hostname().replace(/\.local$/, '');
+
+/** Forget an upload's record (the bench deletes it along with the scan it produced). */
+export async function deleteUpload(id) {
+  if (validId(id)) await fs.rm(path.join(uploadsDir, id), { recursive: true, force: true });
+}
