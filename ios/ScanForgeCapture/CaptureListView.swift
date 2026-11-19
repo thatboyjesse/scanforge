@@ -224,7 +224,7 @@ private struct ModelCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Thumbnail(url: capture.modelURL)
+            Thumbnail(url: capture.modelURL, isModel: true)
                 .aspectRatio(1, contentMode: .fit)
             VStack(alignment: .leading, spacing: 2) {
                 Text(capture.title).font(.subheadline.weight(.semibold))

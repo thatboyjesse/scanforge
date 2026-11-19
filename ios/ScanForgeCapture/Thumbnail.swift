@@ -6,6 +6,9 @@ import UIKit
 struct Thumbnail: View {
     let url: URL?
     var placeholder = "cube.transparent"
+    /// Photos fill their frame on a grey tile; models fit inside it with no tile, so the
+    /// transparent render floats on whatever is behind it.
+    var isModel = false
 
     @State private var image: UIImage?
     @Environment(\.displayScale) private var scale
@@ -13,11 +16,14 @@ struct Thumbnail: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                Rectangle().fill(Color(.secondarySystemBackground))
+                if image == nil || !isModel {
+                    Rectangle().fill(Color(.secondarySystemBackground))
+                }
                 if let image {
                     Image(uiImage: image)
                         .resizable()
-                        .scaledToFill()
+                        .aspectRatio(contentMode: isModel ? .fit : .fill)
+                        .padding(isModel ? 8 : 0)
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
                 } else {
