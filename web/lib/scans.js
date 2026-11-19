@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -71,7 +72,19 @@ export async function listScans() {
   return scans.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-/** This Mac's Wi-Fi address, for links a phone on the same network can open. */
+/**
+ * The Mac's Bonjour name ("MacBook-Air.local"). Phones on the same Wi-Fi resolve it whatever IP the
+ * Mac has, so links and the app's saved address survive the Mac switching networks.
+ */
+export function localHost() {
+  try {
+    const name = execFileSync('scutil', ['--get', 'LocalHostName'], { encoding: 'utf8', timeout: 2000 }).trim();
+    if (name) return `${name}.local`;
+  } catch { /* not macOS */ }
+  return lanAddress();
+}
+
+/** This Mac's current Wi-Fi IP (changes when the Mac moves between networks). */
 export function lanAddress() {
   for (const list of Object.values(os.networkInterfaces())) {
     for (const a of list ?? []) {

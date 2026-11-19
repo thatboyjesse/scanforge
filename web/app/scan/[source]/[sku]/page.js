@@ -3,7 +3,7 @@ import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import QRCode from 'qrcode';
 import { formatBytes, formatDate, formatDims } from '../../../../lib/format.js';
-import { getScan, lanAddress } from '../../../../lib/scans.js';
+import { getScan, localHost } from '../../../../lib/scans.js';
 import QcBadge from '../../../QcBadge.js';
 import { DeleteScanButton, EditableName } from '../../../ScanActions.js';
 import Bench from './Bench.js';
@@ -25,8 +25,8 @@ export default async function ScanPage({ params }) {
   // Phone link: same server, but on this Mac's Wi-Fi address instead of localhost.
   const host = (await headers()).get('host') ?? 'localhost:3000';
   const port = host.includes(':') ? host.split(':').pop() : '80';
-  const ip = lanAddress();
-  const phoneUrl = ip ? `http://${ip}:${port}${viewerPath}` : null;
+  const macHost = localHost();
+  const phoneUrl = macHost ? `http://${macHost}:${port}${viewerPath}` : null;
   const qrSvg = phoneUrl ? await QRCode.toString(phoneUrl, { type: 'svg', margin: 0 }) : null;
 
   const { manifest, report } = scan;

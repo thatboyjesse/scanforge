@@ -1,7 +1,7 @@
 import { config } from './config.js';
 
-// Decoder for Meshopt-compressed GLBs (what the pipeline produces).
-const MESHOPT_DECODER = 'https://cdn.jsdelivr.net/npm/meshoptimizer@0.22.0/meshopt_decoder.js';
+// Decoder for Meshopt-compressed GLBs (what the pipeline produces), self-hosted next to this file.
+const MESHOPT_DECODER = new URL('vendor/meshopt_decoder.js', import.meta.url).href;
 
 const $ = (id) => document.getElementById(id);
 const viewer = $('viewer');
@@ -42,13 +42,18 @@ async function loadManifest() {
 
 // ---------------------------------------------------------------- analytics
 
+// crypto.randomUUID only exists on secure pages (https, localhost); plain http on the LAN
+// (phones testing against the Mac, the iOS app's preview) needs the fallback.
+const randomId = () =>
+  crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+
 const session = (() => {
   try {
     let id = sessionStorage.getItem('sf_session');
-    if (!id) sessionStorage.setItem('sf_session', (id = crypto.randomUUID()));
+    if (!id) sessionStorage.setItem('sf_session', (id = randomId()));
     return id;
   } catch {
-    return crypto.randomUUID();
+    return randomId();
   }
 })();
 
