@@ -2,98 +2,146 @@ import QuickLook
 import SwiftUI
 import UIKit
 
+/// Home screen: built models as a grid of previews, then scans (photos not built yet) as a list.
 struct CaptureListView: View {
     @Environment(CaptureStore.self) private var store
     @State private var capturing = false
+    @State private var building: [Capture.ID: Double] = [:]
+    @State private var shareURL: URL?
+    @State private var previewURL: URL?
+    @State private var pendingDelete: DeleteRequest?
+    @State private var errorMessage: String?
+
+    private var models: [Capture] { store.captures.filter(\.hasModel) }
+    private var scans: [Capture] { store.captures.filter { !$0.hasModel } }
 
     var body: some View {
         NavigationStack {
-            List {
+            ScrollView {
                 if store.captures.isEmpty {
                     ContentUnavailableView(
                         "No captures yet",
                         systemImage: "cube.transparent",
                         description: Text("Put the product on a plain, matte surface with even light, then tap New capture."))
-                }
-                ForEach(store.captures) { capture in
-                    CaptureRow(capture: capture)
-                }
-                .onDelete { offsets in
-                    offsets.map { store.captures[$0] }.forEach(store.delete)
+                        .padding(.top, 120)
+                } else {
+                    VStack(alignment: .leading, spacing: 28) {
+                        if !models.isEmpty { modelsSection }
+                        if !scans.isEmpty { scansSection }
+                    }
+                    .padding()
                 }
             }
-            .navigationTitle("Captures")
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("ScanForge")
             .toolbar {
                 Button("New capture", systemImage: "camera.viewfinder") { capturing = true }
             }
+            .refreshable { store.reload() }
             .fullScreenCover(isPresented: $capturing) {
                 CaptureView { _ in capturing = false }
             }
-            .refreshable { store.reload() }
+            .quickLookPreview($previewURL)
+            .sheet(item: $shareURL) { url in
+                ShareSheet(items: [url])
+            }
+            .confirmationDialog(
+                pendingDelete?.title ?? "",
+                isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+                titleVisibility: .visible,
+                presenting: pendingDelete
+            ) { request in
+                Button(request.buttonLabel, role: .destructive) { delete(request) }
+            } message: { request in
+                Text(request.message)
+            }
+            .alert("Something went wrong", isPresented: .constant(errorMessage != nil)) {
+                Button("OK") { errorMessage = nil }
+            } message: {
+                Text(errorMessage ?? "")
+            }
         }
     }
-}
 
-private struct CaptureRow: View {
-    let capture: Capture
+    // MARK: - Sections
 
-    @Environment(CaptureStore.self) private var store
-    @State private var buildProgress: Double?
-    @State private var shareURL: URL?
-    @State private var previewURL: URL?
-    @State private var errorMessage: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(capture.id).font(.headline)
-            Text(summary).font(.caption).foregroundStyle(.secondary)
-
-            if let buildProgress {
-                ProgressView("Building on iPhone…", value: buildProgress)
-            }
-
-            HStack {
-                Button("Share", systemImage: "square.and.arrow.up") { share() }
-                Spacer()
-                if capture.hasModel {
-                    Button("View", systemImage: "arkit") { previewURL = capture.modelURL }
-                } else {
-                    Button("Build on iPhone", systemImage: "cube") { build() }
-                        .disabled(buildProgress != nil)
+    private var modelsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Models", count: models.count, detail: "Tap to view in 3D and AR")
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+                ForEach(models) { capture in
+                    ModelCard(capture: capture, metadata: store.metadata(for: capture))
+                        .onTapGesture { previewURL = capture.modelURL }
+                        .contextMenu { modelMenu(capture) }
+                        .overlay(alignment: .topTrailing) {
+                            Menu { modelMenu(capture) } label: { MoreButton() }
+                        }
                 }
             }
-            .buttonStyle(.bordered)
-            .font(.callout)
-        }
-        .padding(.vertical, 4)
-        .quickLookPreview($previewURL)
-        .sheet(item: $shareURL) { url in
-            ShareSheet(items: [url])
-        }
-        .alert("Something went wrong", isPresented: .constant(errorMessage != nil)) {
-            Button("OK") { errorMessage = nil }
-        } message: {
-            Text(errorMessage ?? "")
         }
     }
 
-    private var summary: String {
-        var parts = ["\(capture.imageCount) photos"]
-        let metadata = store.metadata(for: capture)
-        if metadata == nil || metadata?.interrupted == true {
-            parts.append("interrupted while saving")
-        }
-        if let metadata {
-            parts.append("\(metadata.passes) pass\(metadata.passes == 1 ? "" : "es")")
-            if let onDevice = metadata.onDevice {
-                parts.append("built on iPhone in \(onDevice.seconds)s, \(onDevice.bytes / 1_000_000) MB")
+    private var scansSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Scans", count: scans.count, detail: "Photos ready to build or send to the Mac")
+            VStack(spacing: 0) {
+                ForEach(scans) { capture in
+                    ScanRow(
+                        capture: capture,
+                        metadata: store.metadata(for: capture),
+                        progress: building[capture.id],
+                        onBuild: { build(capture) })
+                        .contextMenu { scanMenu(capture) }
+                        .overlay(alignment: .topTrailing) {
+                            Menu { scanMenu(capture) } label: { MoreButton() }
+                                .disabled(building[capture.id] != nil)
+                        }
+                    if capture.id != scans.last?.id {
+                        Divider().padding(.leading, 84)
+                    }
+                }
             }
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
         }
-        return parts.joined(separator: " · ")
     }
 
-    private func share() {
-        let store = store, capture = capture
+    // MARK: - Menus
+
+    @ViewBuilder
+    private func modelMenu(_ capture: Capture) -> some View {
+        Button("View in 3D / AR", systemImage: "arkit") { previewURL = capture.modelURL }
+        Button("Share capture", systemImage: "square.and.arrow.up") { share(capture) }
+        Divider()
+        Button("Delete model, keep photos", systemImage: "cube.transparent") {
+            pendingDelete = .model(capture)
+        }
+        Button("Delete everything", systemImage: "trash", role: .destructive) {
+            pendingDelete = .capture(capture)
+        }
+    }
+
+    @ViewBuilder
+    private func scanMenu(_ capture: Capture) -> some View {
+        Button("Build on iPhone", systemImage: "cube") { build(capture) }
+        Button("Share capture", systemImage: "square.and.arrow.up") { share(capture) }
+        Divider()
+        Button("Delete scan", systemImage: "trash", role: .destructive) {
+            pendingDelete = .capture(capture)
+        }
+    }
+
+    // MARK: - Actions
+
+    private func delete(_ request: DeleteRequest) {
+        switch request {
+        case .model(let capture): store.deleteModel(of: capture)
+        case .capture(let capture): store.delete(capture)
+        }
+        pendingDelete = nil
+    }
+
+    private func share(_ capture: Capture) {
+        let store = store
         Task {
             do {
                 // Zipping hundreds of photos takes a few seconds; keep it off the main thread.
@@ -104,23 +152,150 @@ private struct CaptureRow: View {
         }
     }
 
-    private func build() {
-        buildProgress = 0
+    private func build(_ capture: Capture) {
+        guard building[capture.id] == nil else { return }
+        building[capture.id] = 0
         let started = Date()
         Task {
             do {
-                try await OnDeviceReconstruction.build(capture) { buildProgress = $0 }
+                try await OnDeviceReconstruction.build(capture) { building[capture.id] = $0 }
                 if var metadata = store.metadata(for: capture) {
-                    let bytes = (try? FileManager.default.attributesOfItem(atPath: capture.modelURL.path)[.size] as? Int) ?? 0
-                    metadata.onDevice = .init(seconds: Int(Date().timeIntervalSince(started)), bytes: bytes)
+                    metadata.onDevice = .init(seconds: Int(Date().timeIntervalSince(started)), bytes: capture.modelBytes)
                     try? store.save(metadata, for: capture)
                 }
                 store.reload()
             } catch {
                 errorMessage = error.localizedDescription
             }
-            buildProgress = nil
+            building[capture.id] = nil
         }
+    }
+}
+
+// MARK: - Delete confirmation
+
+private enum DeleteRequest {
+    case model(Capture)
+    case capture(Capture)
+
+    var title: String {
+        switch self {
+        case .model: "Delete this model?"
+        case .capture: "Delete this capture?"
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .model: "The photos are kept, so you can build it again or send them to the Mac."
+        case .capture: "The photos and any model built from them are removed from this iPhone. This can't be undone."
+        }
+    }
+
+    var buttonLabel: String {
+        switch self {
+        case .model: "Delete model"
+        case .capture: "Delete"
+        }
+    }
+}
+
+// MARK: - Pieces
+
+private struct SectionHeader: View {
+    let title: String
+    let count: Int
+    let detail: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.title2.bold())
+                Text("\(count)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            Text(detail).font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct ModelCard: View {
+    let capture: Capture
+    let metadata: CaptureMetadata?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Thumbnail(url: capture.modelURL)
+                .aspectRatio(1, contentMode: .fit)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(capture.title).font(.subheadline.weight(.semibold))
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .padding(10)
+        }
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var detail: String {
+        var parts = [ByteCountFormatter.string(fromByteCount: Int64(capture.modelBytes), countStyle: .file)]
+        if let seconds = metadata?.onDevice?.seconds { parts.append("built in \(seconds)s") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+private struct ScanRow: View {
+    let capture: Capture
+    let metadata: CaptureMetadata?
+    let progress: Double?
+    let onBuild: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Thumbnail(url: capture.firstPhotoURL, placeholder: "photo")
+                .frame(width: 60, height: 60)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(capture.title).font(.subheadline.weight(.semibold))
+                Text(summary).font(.caption).foregroundStyle(.secondary)
+                if interrupted {
+                    Label("Interrupted while saving", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+                if let progress {
+                    ProgressView(value: progress) {
+                        Text("Building… \(Int(progress * 100))%").font(.caption)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if progress == nil {
+                Button("Build", action: onBuild)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .padding(.trailing, 28) // room for the ⋯ menu
+            }
+        }
+        .padding(12)
+    }
+
+    private var interrupted: Bool { metadata == nil || metadata?.interrupted == true }
+
+    private var summary: String {
+        var parts = ["\(capture.imageCount) photos"]
+        if let passes = metadata?.passes { parts.append("\(passes) pass\(passes == 1 ? "" : "es")") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+private struct MoreButton: View {
+    var body: some View {
+        Image(systemName: "ellipsis")
+            .font(.footnote.weight(.bold))
+            .frame(width: 30, height: 30)
+            .background(.ultraThinMaterial, in: Circle())
+            .padding(6)
     }
 }
 

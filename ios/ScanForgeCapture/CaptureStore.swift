@@ -23,6 +23,21 @@ struct Capture: Identifiable, Hashable {
         return files.filter { $0.lowercased().hasSuffix(".heic") }.count
     }
     var hasModel: Bool { FileManager.default.fileExists(atPath: modelURL.path) }
+    var modelBytes: Int { (try? FileManager.default.attributesOfItem(atPath: modelURL.path)[.size] as? Int) ?? 0 }
+
+    /// First photo, for the scan's thumbnail.
+    var firstPhotoURL: URL? {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: imagesDir.path)) ?? []
+        return files.filter { $0.lowercased().hasSuffix(".heic") }.min().map { imagesDir.appendingPathComponent($0) }
+    }
+
+    /// "19 Nov, 16:42" from the folder name; falls back to the raw id.
+    var title: String {
+        let parser = DateFormatter()
+        parser.dateFormat = "'Capture-'yyyy-MM-dd-HHmmss"
+        guard let date = parser.date(from: id) else { return id }
+        return date.formatted(.dateTime.day().month(.abbreviated).hour().minute())
+    }
 }
 
 /// Metadata saved next to the photos so the Mac pipeline (and routing.js) know what captured them.
@@ -73,6 +88,12 @@ final class CaptureStore {
     func delete(_ capture: Capture) {
         try? FileManager.default.removeItem(at: capture.folder)
         try? FileManager.default.removeItem(at: capture.checkpointDir)
+        reload()
+    }
+
+    /// Remove only model.usdz; the photos stay, so the capture goes back to the scans list.
+    func deleteModel(of capture: Capture) {
+        try? FileManager.default.removeItem(at: capture.modelURL)
         reload()
     }
 
