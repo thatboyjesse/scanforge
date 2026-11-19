@@ -12,8 +12,8 @@ struct CaptureListView: View {
     @State private var pendingDelete: DeleteRequest?
     @State private var errorMessage: String?
     @State private var interrupted = Diagnostics.shared.interruptedActivity
-    /// Upload progress (0...1) per capture while it is being sent to the Mac.
-    @State private var sending: [Capture.ID: Double] = [:]
+    /// Send to Mac progress per capture: preparing, uploading, then the Mac's pipeline.
+    @State private var sending: [Capture.ID: Transfer] = [:]
     @State private var showingMacSettings = false
     @State private var notice: Notice?
     @State private var renaming: Capture?
@@ -118,7 +118,7 @@ struct CaptureListView: View {
             SectionHeader(title: "Models", count: models.count, detail: "Tap to view in 3D and AR")
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
                 ForEach(models) { capture in
-                    ModelCard(capture: capture, metadata: store.metadata(for: capture), sending: sending[capture.id] != nil)
+                    ModelCard(capture: capture, metadata: store.metadata(for: capture), transfer: sending[capture.id])
                         .onTapGesture { previewURL = capture.modelURL }
                         .contextMenu { modelMenu(capture) }
                         .overlay(alignment: .topTrailing) {
@@ -138,7 +138,7 @@ struct CaptureListView: View {
                         capture: capture,
                         metadata: store.metadata(for: capture),
                         progress: building[capture.id],
-                        sendProgress: sending[capture.id],
+                        transfer: sending[capture.id],
                         onBuild: { build(capture) })
                         .contextMenu { scanMenu(capture) }
                         .overlay(alignment: .topTrailing) {
@@ -262,36 +262,74 @@ struct CaptureListView: View {
             showingMacSettings = true
             return
         }
-        sending[capture.id] = 0
-        // A photo upload takes a while; auto-lock would suspend it.
+        sending[capture.id] = Transfer(phase: .preparing, label: content == .photos ? "Preparing photos…" : "Preparing model…")
+        // Auto-lock would suspend the upload.
         UIApplication.shared.isIdleTimerDisabled = true
         Diagnostics.shared.log("sendToMac.begin", ["id": capture.id, "kind": content.rawValue, "mac": MacUpload.address])
         Task {
             do {
                 let link = try await MacUpload.send(capture, content) { fraction in
                     Task { @MainActor in
-                        if sending[capture.id] != nil { sending[capture.id] = fraction }
+                        // Late callbacks must not overwrite the processing phase.
+                        guard let current = sending[capture.id], current.phase != .processing else { return }
+                        sending[capture.id] = Transfer(
+                            phase: .uploading, fraction: fraction, label: "Uploading to Mac… \(Int(fraction * 100))%")
                     }
                 }
                 if var metadata = store.metadata(for: capture) {
                     metadata.sentToMac = Date()
                     try? store.save(metadata, for: capture)
                 }
-                Diagnostics.shared.log("sendToMac.end", ["id": capture.id, "kind": content.rawValue])
-                notice = Notice(
-                    title: content == .photos ? "Photos sent to Mac" : "Model sent to Mac",
-                    message: content == .photos
-                        ? "The Mac is building the model from the photos. It appears in the test bench in about 3 minutes."
-                        : "The Mac is cleaning it up and making the web version. It appears in the test bench in about a minute.",
-                    link: link)
+                Diagnostics.shared.log("sendToMac.uploaded", ["id": capture.id, "kind": content.rawValue])
+                sending[capture.id] = Transfer(phase: .processing, fraction: 0, label: "Processing on Mac…")
+                // Only uploads need the screen awake; the Mac carries on without us.
+                if sending.values.allSatisfy({ $0.phase == .processing }) {
+                    UIApplication.shared.isIdleTimerDisabled = false
+                }
+                let result = await followMac(capture)
+                Diagnostics.shared.log("sendToMac.end", ["id": capture.id, "state": result?.state ?? "unknown"])
+                switch result?.state {
+                case "done":
+                    notice = Notice(title: "Ready on the Mac", message: "\(store.displayName(for: capture)) is cleaned up and ready in the test bench.", link: link)
+                case "qc-failed":
+                    notice = Notice(title: "Built, but it failed the quality checks", message: "The test bench shows which checks failed.", link: link)
+                case "failed":
+                    errorMessage = "The Mac couldn't process \(store.displayName(for: capture)). The test bench shows the log."
+                default:
+                    notice = Notice(title: "Sent to Mac", message: "The upload finished, but the app lost track of the Mac's progress. Check the test bench.", link: link)
+                }
                 store.reload()
             } catch {
                 Diagnostics.shared.error("sendToMac.failed", error, ["id": capture.id])
                 errorMessage = error.localizedDescription
             }
             sending[capture.id] = nil
-            if sending.isEmpty { UIApplication.shared.isIdleTimerDisabled = false }
+            if !sending.values.contains(where: { $0.phase != .processing }) {
+                UIApplication.shared.isIdleTimerDisabled = false
+            }
         }
+    }
+
+    /// Poll the Mac until its pipeline finishes this upload, updating the progress bar.
+    /// Nil if the Mac stops answering.
+    private func followMac(_ capture: Capture) async -> MacUpload.RemoteStatus? {
+        var misses = 0
+        let deadline = Date().addingTimeInterval(20 * 60)
+        while Date() < deadline {
+            try? await Task.sleep(for: .seconds(2))
+            guard let status = try? await MacUpload.status(of: capture.id) else {
+                misses += 1
+                if misses >= 5 { return nil }
+                continue
+            }
+            misses = 0
+            guard status.state == "processing" else { return status }
+            let fraction = status.progress ?? 0
+            sending[capture.id] = Transfer(
+                phase: .processing, fraction: fraction,
+                label: "\(status.stage ?? "Processing on Mac") · \(Int(fraction * 100))%")
+        }
+        return nil
     }
 
     private func shareDiagnostics() {
@@ -386,21 +424,49 @@ private struct Notice {
     var link: URL?
 }
 
+/// One Send to Mac in progress.
+struct Transfer: Equatable {
+    enum Phase { case preparing, uploading, processing }
+    var phase: Phase
+    /// 0...1, or nil while zipping (no progress available).
+    var fraction: Double?
+    var label: String
+}
+
+/// Progress bar + label for a Send to Mac.
+private struct TransferBar: View {
+    let transfer: Transfer
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let fraction = transfer.fraction {
+                ProgressView(value: fraction)
+            } else {
+                ProgressView(value: 0).opacity(0.4) // empty track while preparing
+            }
+            Text(transfer.label).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .tint(transfer.phase == .processing ? .green : .accentColor)
+        .animation(.easeOut(duration: 0.3), value: transfer.fraction)
+    }
+}
+
 private struct ModelCard: View {
     let capture: Capture
     let metadata: CaptureMetadata?
-    var sending = false
+    var transfer: Transfer?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Thumbnail(url: capture.modelURL, isModel: true)
                 .aspectRatio(1, contentMode: .fit)
-                .overlay {
-                    if sending { ProgressView().controlSize(.large) }
-                }
             VStack(alignment: .leading, spacing: 2) {
                 Text(metadata?.name ?? capture.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if let transfer {
+                    TransferBar(transfer: transfer).padding(.top, 4)
+                } else {
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
             .padding(10)
         }
@@ -412,9 +478,7 @@ private struct ModelCard: View {
     private var detail: String {
         var parts = [ByteCountFormatter.string(fromByteCount: Int64(capture.modelBytes), countStyle: .file)]
         if metadata?.name != nil { parts.insert(capture.title, at: 0) }
-        if sending {
-            parts.append("sending to Mac…")
-        } else if metadata?.sentToMac != nil {
+        if metadata?.sentToMac != nil {
             parts.append("sent to Mac")
         } else if let seconds = metadata?.onDevice?.seconds {
             parts.append("built in \(seconds)s")
@@ -427,7 +491,7 @@ private struct ScanRow: View {
     let capture: Capture
     let metadata: CaptureMetadata?
     let progress: Double?
-    var sendProgress: Double?
+    var transfer: Transfer?
     let onBuild: () -> Void
 
     var body: some View {
@@ -448,14 +512,12 @@ private struct ScanRow: View {
                         Text("Building… \(Int(progress * 100))%").font(.caption)
                     }
                 }
-                if let sendProgress {
-                    ProgressView(value: sendProgress) {
-                        Text(sendProgress == 0 ? "Preparing photos…" : "Sending to Mac… \(Int(sendProgress * 100))%").font(.caption)
-                    }
+                if let transfer {
+                    TransferBar(transfer: transfer)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if progress == nil && sendProgress == nil {
+            if progress == nil && transfer == nil {
                 Button("Build", action: onBuild)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)

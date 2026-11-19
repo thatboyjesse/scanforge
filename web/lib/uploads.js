@@ -35,8 +35,34 @@ async function writeStatus(id, status) {
 
 export async function listUploads() {
   const names = await fs.readdir(/*turbopackIgnore: true*/ uploadsDir).catch(() => []);
-  const all = await Promise.all(names.filter(validId).map(async (id) => ({ id, ...(await readStatus(id)) })));
+  const all = await Promise.all(names.filter(validId).map(async (id) => {
+    const status = await readStatus(id);
+    if (status?.state !== 'processing') return { id, ...status };
+    const log = await fs.readFile(path.join(uploadsDir, id, 'process.log'), 'utf8').catch(() => '');
+    return { id, ...status, ...progressFromLog(log, status.kind) };
+  }));
   return all.filter((u) => u.state).sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
+}
+
+/**
+ * Where a running pipeline is, from the lines cli.js prints: { stage, progress (0..1) }.
+ * Apple's reconstruction dominates a photo upload; a phone model only runs the later steps.
+ */
+export function progressFromLog(log, kind) {
+  const steps = kind === 'photos'
+    ? { reconstruct: [0, 0.75], blender: [0.75, 0.9], optimise: [0.9, 0.98] }
+    : { reconstruct: [0, 0], blender: [0.05, 0.75], optimise: [0.75, 0.98] };
+  const at = ([from]) => from;
+  if (/Quality check/.test(log)) return { stage: 'Checking quality', progress: 0.99 };
+  if (/Optimising GLB/.test(log)) return { stage: 'Compressing for the web', progress: at(steps.optimise) };
+  if (/Cleaning up in Blender/.test(log)) return { stage: 'Cleaning up in Blender', progress: at(steps.blender) };
+  if (kind === 'photos') {
+    const pcts = [...log.matchAll(/reconstruction (\d+)%/g)].map((m) => Number(m[1]));
+    const pct = pcts.length ? pcts[pcts.length - 1] : 0;
+    const [from, to] = steps.reconstruct;
+    return { stage: `Building the 3D model (${pct}%)`, progress: from + (to - from) * (pct / 100) };
+  }
+  return { stage: 'Starting', progress: 0.02 };
 }
 
 /** Last lines of the pipeline log, for failed uploads. */

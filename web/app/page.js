@@ -72,6 +72,13 @@ export default async function Home() {
                         u.kind !== 'photos' && u.onDeviceSeconds && `built on phone in ${u.onDeviceSeconds}s`,
                         formatBytes(u.bytes), `received ${formatDate(u.receivedAt)}`].filter(Boolean).join(' · ')}
                     </span>
+                    {u.state === 'processing' && (
+                      <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100}
+                        aria-valuenow={Math.round((u.progress ?? 0) * 100)} aria-label={u.stage}>
+                        <span style={{ width: `${Math.round((u.progress ?? 0) * 100)}%` }} />
+                        <em>{u.stage} · {Math.round((u.progress ?? 0) * 100)}%</em>
+                      </div>
+                    )}
                     {failedLogs[u.id] && <pre className="log">{failedLogs[u.id]}</pre>}
                   </div>
                   <span className={`badge ${state.className}`}>{state.label}</span>

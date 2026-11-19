@@ -51,6 +51,25 @@ enum MacUpload {
         }
     }
 
+    /// What the Mac is doing with an upload: state is processing, done, qc-failed or failed; while
+    /// processing, `stage` and `progress` (0...1) come from the pipeline's log.
+    struct RemoteStatus: Decodable {
+        let id: String
+        let state: String
+        let stage: String?
+        let progress: Double?
+    }
+
+    static func status(of id: String) async throws -> RemoteStatus? {
+        guard let base = baseURL() else { return nil }
+        var request = URLRequest(url: base.appendingPathComponent("api/uploads"))
+        request.timeoutInterval = 6
+        let (data, response) = try await send(request, to: base)
+        try check(response, data)
+        struct List: Decodable { let uploads: [RemoteStatus] }
+        return try JSONDecoder().decode(List.self, from: data).uploads.first { $0.id == id }
+    }
+
     /// Rename a capture already sent to the Mac (its bench copy in output/<id>/).
     static func rename(_ capture: Capture, to name: String) async throws {
         guard let base = baseURL() else { return }
