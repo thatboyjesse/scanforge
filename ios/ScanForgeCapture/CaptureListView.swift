@@ -11,6 +11,7 @@ struct CaptureListView: View {
     @State private var previewURL: URL?
     @State private var pendingDelete: DeleteRequest?
     @State private var errorMessage: String?
+    @State private var interrupted = Diagnostics.shared.interruptedActivity
 
     private var models: [Capture] { store.captures.filter(\.hasModel) }
     private var scans: [Capture] { store.captures.filter { !$0.hasModel } }
@@ -24,7 +25,12 @@ struct CaptureListView: View {
                         systemImage: "cube.transparent",
                         description: Text("Put the product on a plain, matte surface with even light, then tap New capture."))
                         .padding(.top, 120)
-                } else {
+                }
+                if let interrupted {
+                    interruptedBanner(interrupted)
+                        .padding([.horizontal, .top])
+                }
+                if !store.captures.isEmpty {
                     VStack(alignment: .leading, spacing: 28) {
                         if !models.isEmpty { modelsSection }
                         if !scans.isEmpty { scansSection }
@@ -35,7 +41,16 @@ struct CaptureListView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle("ScanForge")
             .toolbar {
-                Button("New capture", systemImage: "camera.viewfinder") { capturing = true }
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Button("Share diagnostics", systemImage: "stethoscope") { shareDiagnostics() }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("New capture", systemImage: "camera.viewfinder") { capturing = true }
+                }
             }
             .refreshable { store.reload() }
             .fullScreenCover(isPresented: $capturing) {
@@ -105,6 +120,30 @@ struct CaptureListView: View {
         }
     }
 
+    private func interruptedBanner(_ activity: Diagnostics.Activity) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("The app closed unexpectedly", systemImage: "exclamationmark.triangle.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.orange)
+            Text("It stopped during \(activity.name == "build" ? "a build on iPhone" : "a capture") on \(activity.started.formatted(date: .abbreviated, time: .shortened)). Sharing diagnostics helps find the cause.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            HStack {
+                Button("Share diagnostics") { shareDiagnostics() }
+                    .buttonStyle(.borderedProminent)
+                Button("Dismiss") {
+                    Diagnostics.shared.clearInterruptedActivity()
+                    interrupted = nil
+                }
+                .buttonStyle(.bordered)
+            }
+            .controlSize(.small)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+    }
+
     // MARK: - Menus
 
     @ViewBuilder
@@ -146,6 +185,21 @@ struct CaptureListView: View {
             do {
                 // Zipping hundreds of photos takes a few seconds; keep it off the main thread.
                 shareURL = try await Task.detached { try store.zip(capture) }.value
+                Diagnostics.shared.log("share", ["id": capture.id])
+            } catch {
+                Diagnostics.shared.error("shareFailed", error, ["id": capture.id])
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func shareDiagnostics() {
+        let folder = Diagnostics.shared.folder
+        Diagnostics.shared.log("shareDiagnostics")
+        Task {
+            do {
+                let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false)).replacingOccurrences(of: ":", with: "")
+                shareURL = try await Task.detached { try CaptureStore.zip(folder: folder, name: "ScanForge-diagnostics-\(stamp)") }.value
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -156,15 +210,22 @@ struct CaptureListView: View {
         guard building[capture.id] == nil else { return }
         building[capture.id] = 0
         let started = Date()
+        Diagnostics.shared.begin("build", ["id": capture.id, "photos": "\(capture.imageCount)"])
         Task {
             do {
                 try await OnDeviceReconstruction.build(capture) { building[capture.id] = $0 }
+                Diagnostics.shared.end("build", [
+                    "result": "completed", "id": capture.id,
+                    "seconds": "\(Int(Date().timeIntervalSince(started)))", "bytes": "\(capture.modelBytes)",
+                ])
                 if var metadata = store.metadata(for: capture) {
                     metadata.onDevice = .init(seconds: Int(Date().timeIntervalSince(started)), bytes: capture.modelBytes)
                     try? store.save(metadata, for: capture)
                 }
                 store.reload()
             } catch {
+                Diagnostics.shared.error("build.failed", error, ["id": capture.id, "progress": "\(building[capture.id] ?? 0)"])
+                Diagnostics.shared.end("build", ["result": "failed"], level: .error)
                 errorMessage = error.localizedDescription
             }
             building[capture.id] = nil

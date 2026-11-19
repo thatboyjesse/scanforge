@@ -22,6 +22,10 @@ video/photos ─► pipeline/worker/src/video.js (frames + blur filter)
   The Xcode project uses synchronized folders: new files in `ios/ScanForgeCapture/` are picked up automatically.
   Builds with `xcodebuild -project ios/ScanForgeCapture.xcodeproj -scheme ScanForgeCapture -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`;
   running it needs a LiDAR device and a signing team chosen in Xcode.
+  Crash/error tracking (`Diagnostics.swift`, no third-party service): `Documents/Diagnostics/` holds `app.log` (JSON lines),
+  `activity.json` (left behind if the app dies mid-capture/build) and MetricKit crash reports. Users share it from the ⋯ menu,
+  or pull it over USB: `xcrun devicectl device copy from --device <udid> --domain-type appDataContainer
+  --domain-identifier com.jesse.scanforge.capture --source Documents/Diagnostics --destination <dir>`.
 
 ## Status
 Written on a Windows PC, so nothing Mac-only has been run yet.

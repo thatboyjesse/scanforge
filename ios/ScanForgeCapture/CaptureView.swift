@@ -1,9 +1,6 @@
-import OSLog
 import RealityKit
 import SwiftUI
 import UIKit
-
-private let log = Logger(subsystem: "com.jesse.scanforge.capture", category: "capture")
 
 /// Guided Object Capture: Apple's ObjectCaptureView shows the camera, the bounding box and the
 /// coverage dial; we add the buttons for each step. Photos are saved with LiDAR depth and gravity,
@@ -58,6 +55,7 @@ struct CaptureView: View {
     private func topBar(_ session: ObjectCaptureSession) -> some View {
         HStack {
             Button("Cancel") {
+                Diagnostics.shared.end("capture", ["result": "cancelled", "shots": "\(session.numberOfShotsTaken)"])
                 session.cancel()
                 if let capture { store.delete(capture) }
                 onDone(nil)
@@ -118,7 +116,7 @@ struct CaptureView: View {
                 }
                 .buttonStyle(.bordered)
                 Button("Finish") {
-                    log.info("finish tapped: \(session.numberOfShotsTaken) shots, \(passes) passes")
+                    Diagnostics.shared.log("capture.finishTapped", ["shots": "\(session.numberOfShotsTaken)", "passes": "\(passes)"])
                     session.finish()
                 }
                 .buttonStyle(.bordered)
@@ -169,8 +167,9 @@ struct CaptureView: View {
             let session = ObjectCaptureSession()
             session.start(imagesDirectory: capture.imagesDir, configuration: configuration)
             self.session = session
-            log.info("started \(capture.id, privacy: .public)")
+            Diagnostics.shared.begin("capture", ["id": capture.id])
         } catch {
+            Diagnostics.shared.error("capture.startFailed", error)
             errorMessage = error.localizedDescription
         }
     }
@@ -183,15 +182,21 @@ struct CaptureView: View {
     }
 
     private func handle(_ state: ObjectCaptureSession.CaptureState) {
-        log.info("state \(String(describing: state), privacy: .public), thermal \(ProcessInfo.processInfo.thermalState.rawValue)")
+        Diagnostics.shared.log("capture.state", [
+            "state": String(describing: state),
+            "shots": "\(session?.numberOfShotsTaken ?? 0)",
+            "thermal": DeviceReport.thermalStateName(ProcessInfo.processInfo.thermalState),
+        ])
         switch state {
         case .completed:
             guard let capture else { return onDone(nil) }
             saveMetadata(for: capture, interrupted: false)
+            Diagnostics.shared.end("capture", ["result": "completed", "id": capture.id, "photos": "\(capture.imageCount)", "passes": "\(passes)"])
             store.reload()
             onDone(capture)
         case .failed(let error):
-            log.error("failed: \(String(describing: error), privacy: .public)")
+            Diagnostics.shared.error("capture.failed", error, ["photos": "\(capture?.imageCount ?? 0)"])
+            Diagnostics.shared.end("capture", ["result": "failed"], level: .error)
             // Keep photos that were already written; only throw away a capture with none.
             if let capture {
                 if capture.imageCount == 0 { store.delete(capture) } else { store.reload() }
@@ -210,7 +215,7 @@ struct CaptureView: View {
         do {
             try store.save(metadata, for: capture)
         } catch {
-            log.error("saving capture.json failed: \(error.localizedDescription, privacy: .public)")
+            Diagnostics.shared.error("capture.saveMetadataFailed", error, ["id": capture.id])
         }
     }
 

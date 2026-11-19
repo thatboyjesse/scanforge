@@ -86,6 +86,7 @@ final class CaptureStore {
     }
 
     func delete(_ capture: Capture) {
+        Diagnostics.shared.log("delete", ["id": capture.id])
         try? FileManager.default.removeItem(at: capture.folder)
         try? FileManager.default.removeItem(at: capture.checkpointDir)
         reload()
@@ -93,6 +94,7 @@ final class CaptureStore {
 
     /// Remove only model.usdz; the photos stay, so the capture goes back to the scans list.
     func deleteModel(of capture: Capture) {
+        Diagnostics.shared.log("deleteModel", ["id": capture.id])
         try? FileManager.default.removeItem(at: capture.modelURL)
         reload()
     }
@@ -111,12 +113,17 @@ final class CaptureStore {
         try encoder.encode(metadata).write(to: capture.metadataURL)
     }
 
-    /// Zip the capture folder for AirDrop/Files. NSFileCoordinator's .forUploading zips directories.
+    /// Zip the capture folder for AirDrop/Files.
     nonisolated func zip(_ capture: Capture) throws -> URL {
+        try Self.zip(folder: capture.folder, name: capture.id)
+    }
+
+    /// NSFileCoordinator's .forUploading zips directories.
+    nonisolated static func zip(folder: URL, name: String) throws -> URL {
         var coordinatorError: NSError?
         var result: Result<URL, Error> = .failure(CocoaError(.fileReadUnknown))
-        NSFileCoordinator().coordinate(readingItemAt: capture.folder, options: .forUploading, error: &coordinatorError) { zipped in
-            let dest = FileManager.default.temporaryDirectory.appendingPathComponent("\(capture.id).zip")
+        NSFileCoordinator().coordinate(readingItemAt: folder, options: .forUploading, error: &coordinatorError) { zipped in
+            let dest = FileManager.default.temporaryDirectory.appendingPathComponent("\(name).zip")
             try? FileManager.default.removeItem(at: dest)
             result = Result { try FileManager.default.copyItem(at: zipped, to: dest); return dest }
         }

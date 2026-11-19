@@ -40,7 +40,7 @@ struct DeviceReport: Codable {
     }
 
     /// Hardware identifier such as "iPhone16,1".
-    private static func modelIdentifier() -> String {
+    static func modelIdentifier() -> String {
         var info = utsname()
         uname(&info)
         return withUnsafeBytes(of: &info.machine) { raw in
@@ -48,7 +48,7 @@ struct DeviceReport: Codable {
         }
     }
 
-    private static func thermalStateName(_ state: ProcessInfo.ThermalState) -> String {
+    static func thermalStateName(_ state: ProcessInfo.ThermalState) -> String {
         switch state {
         case .nominal: return "nominal"
         case .fair: return "fair"
