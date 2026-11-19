@@ -12,3 +12,4 @@ __pycache__/
 .claude/
 xcuserdata/
 *.xcworkspace/xcuserdata/
+Capture-*.zip
