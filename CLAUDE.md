@@ -15,6 +15,9 @@ video/photos ─► pipeline/worker/src/video.js (frames + blur filter)
 ```
 - `pipeline/worker/src/routing.js`: hybrid routing (`device` / `hybrid` / `server`) by pricing tier and iPhone capability.
 - `pipeline/worker/src/worker.js`: Supabase queue worker (`claim_next_scan_job`, SKIP LOCKED); publishes to the `models` bucket.
+- `web/`: Next.js (App Router, plain JS) viewer test bench, the seed of the retailer portal. `npm run dev` in `web/`, then
+  http://localhost:3000 lists local scans (`output/`, `pipeline/worker/output/`) and previews the real `viewer/` page at phone,
+  tablet, desktop and embed sizes with load time, plus a QR code to open it on a phone on the same Wi-Fi for AR.
 - `supabase/migrations/`: orgs, members, `scan_jobs` (+ guard trigger, RLS), storage buckets, `view_events` analytics.
 - `pipeline/worker/src/cli.js`: local studio use (`npm run process -- --video x.mov --sku X`, or an iOS app capture zip).
 - `ios/ScanForgeCapture`: SwiftUI capture app (iOS 17+, LiDAR). Guided `ObjectCaptureSession` capture saved with depth +

@@ -6,7 +6,8 @@ const MESHOPT_DECODER = 'https://cdn.jsdelivr.net/npm/meshoptimizer@0.22.0/mesho
 const $ = (id) => document.getElementById(id);
 const viewer = $('viewer');
 const params = new URLSearchParams(location.search);
-const embedded = params.get('embed') === '1' || window.self !== window.top;
+// Inside an iframe means embedded, unless ?embed=0 says otherwise (the web/ test bench previews the full page in one).
+const embedded = params.has('embed') ? params.get('embed') === '1' : window.self !== window.top;
 const modelPath = params.get('m'); // "<org_id>/<job_id>"
 
 if (embedded) document.documentElement.classList.add('embed');
