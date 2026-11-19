@@ -7,6 +7,18 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<!-- scanforge://mac?address=… from the QR on the web/ bench fills in the Mac address. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.jesse.scanforge.capture</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>scanforge</string>
+			</array>
+		</dict>
+	</array>
 	<!-- Temporary Wi-Fi transfer to the studio Mac (MacUpload.swift) is plain http on the local network. -->
 	<key>NSAppTransportSecurity</key>
 	<dict>

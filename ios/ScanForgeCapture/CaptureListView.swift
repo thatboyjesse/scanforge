@@ -78,6 +78,13 @@ struct CaptureListView: View {
             .sheet(isPresented: $showingMacSettings) {
                 MacSettingsView()
             }
+            // The bench's QR code, scanned with the Camera app: save the address and show it being tested.
+            .onOpenURL { url in
+                guard let address = MacUpload.address(fromQR: url.absoluteString) else { return }
+                Diagnostics.shared.log("macAddressFromLink", ["address": address])
+                MacUpload.address = address
+                showingMacSettings = true
+            }
             .alert(notice?.title ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } }), presenting: notice) { notice in
                 if let link = notice.link {
                     Link("Open on this iPhone", destination: link)

@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { formatBytes, formatDate, formatDims } from '../lib/format.js';
 import { headers } from 'next/headers';
+import QRCode from 'qrcode';
 import { lanAddress, listScans } from '../lib/scans.js';
 import { listUploads, logTail } from '../lib/uploads.js';
 import AutoRefresh from './AutoRefresh.js';
@@ -26,6 +27,9 @@ export default async function Home() {
   const port = host.includes(':') ? host.split(':').pop() : '80';
   const ip = lanAddress();
   const phoneAddress = ip ? `${ip}:${port}` : null;
+  // Scanned with the iPhone camera, this opens ScanForge Capture and fills in the Mac address.
+  const setupLink = phoneAddress ? `scanforge://mac?address=${encodeURIComponent(phoneAddress)}` : null;
+  const setupQr = setupLink ? await QRCode.toString(setupLink, { type: 'svg', margin: 0 }) : null;
 
   return (
     <main className="page">
@@ -39,8 +43,12 @@ export default async function Home() {
         </div>
         {phoneAddress && (
           <div className="address">
-            <span className="muted small">Mac address for the iPhone app</span>
-            <code>{phoneAddress}</code>
+            <div className="address-qr" dangerouslySetInnerHTML={{ __html: setupQr }} />
+            <div className="address-text">
+              <span className="muted small">Scan to connect the iPhone app</span>
+              <code>{phoneAddress}</code>
+              <span className="muted small">or type it under ⋯ → Mac address</span>
+            </div>
           </div>
         )}
       </header>

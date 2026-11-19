@@ -31,6 +31,26 @@ enum MacUpload {
         return URL(string: trimmed.contains("://") ? trimmed : "http://\(trimmed)")
     }
 
+    /// The Mac address in a scanned QR code: the bench's `scanforge://mac?address=192.168.1.239:3000`,
+    /// or any http link to the bench (the viewer QR works too). Nil if it isn't one of ours.
+    static func address(fromQR text: String) -> String? {
+        guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        switch url.scheme {
+        case "scanforge":
+            guard url.host() == "mac",
+                  let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                      .queryItems?.first(where: { $0.name == "address" })?.value,
+                  baseURL(value) != nil
+            else { return nil }
+            return value
+        case "http", "https":
+            guard let host = url.host() else { return nil }
+            return url.port.map { "\(host):\($0)" } ?? host
+        default:
+            return nil
+        }
+    }
+
     /// "Test connection": returns the Mac's name.
     static func ping(_ address: String) async throws -> String {
         guard let base = baseURL(address) else { throw Failure(errorDescription: "Enter the Mac's address first.") }

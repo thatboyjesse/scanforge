@@ -6,10 +6,20 @@ struct MacSettingsView: View {
     @State private var address = MacUpload.address
     @State private var testing = false
     @State private var result: Result<String, Error>?
+    @State private var scanning = false
+    @State private var scanError: String?
 
     var body: some View {
         NavigationStack {
             Form {
+                if QRScannerView.isAvailable {
+                    Section {
+                        Button("Scan QR code on the Mac", systemImage: "qrcode.viewfinder") { scanning = true }
+                    } footer: {
+                        Text("Open localhost:3000 on the Mac and scan the code at the top right.")
+                    }
+                }
+
                 Section {
                     TextField("192.168.1.20:3000", text: $address)
                         .keyboardType(.URL)
@@ -20,6 +30,12 @@ struct MacSettingsView: View {
                     Text("Mac address")
                 } footer: {
                     Text("On the Mac, run `npm run dev` in web/ and open localhost:3000. The address is shown at the top right of that page. The iPhone and the Mac must be on the same Wi-Fi.")
+                }
+
+                if let scanError {
+                    Label(scanError, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .font(.footnote)
                 }
 
                 Section {
@@ -46,6 +62,32 @@ struct MacSettingsView: View {
                         EmptyView()
                     }
                 }
+            }
+            .sheet(isPresented: $scanning) {
+                NavigationStack {
+                    QRScannerView { code in
+                        scanning = false
+                        if let found = MacUpload.address(fromQR: code) {
+                            scanError = nil
+                            address = found
+                            test()
+                        } else {
+                            scanError = "That QR code isn't the Mac's. Scan the one at the top right of the test bench."
+                        }
+                    }
+                    .ignoresSafeArea()
+                    .navigationTitle("Scan the Mac's QR code")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { scanning = false }
+                        }
+                    }
+                }
+            }
+            // Opened from a scanned link (or with an address saved): check it straight away.
+            .task {
+                if !address.isEmpty && result == nil { test() }
             }
             .navigationTitle("Send to Mac")
             .navigationBarTitleDisplayMode(.inline)
