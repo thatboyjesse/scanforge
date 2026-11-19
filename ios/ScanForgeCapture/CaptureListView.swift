@@ -17,6 +17,7 @@ struct CaptureListView: View {
     @State private var showingMacSettings = false
     @State private var notice: Notice?
     @State private var renaming: Capture?
+    @State private var lightingFor: Capture?
     @State private var newName = ""
 
     private var models: [Capture] { store.captures.filter(\.hasModel) }
@@ -84,6 +85,10 @@ struct CaptureListView: View {
                 Button("Cancel", role: .cancel) {}
             } message: { capture in
                 Text("Shown in the app and as the product name on the web viewer. Captured \(capture.title).")
+            }
+            .sheet(item: $lightingFor) { capture in
+                LightingView(capture: capture)
+                    .environment(store)
             }
             .sheet(isPresented: $showingMacSettings) {
                 MacSettingsView()
@@ -184,6 +189,7 @@ struct CaptureListView: View {
     private func modelMenu(_ capture: Capture) -> some View {
         Button("View in 3D / AR", systemImage: "arkit") { previewURL = capture.modelURL }
         Button("Rename", systemImage: "pencil") { startRename(capture) }
+        Button("Lighting…", systemImage: "sun.max") { lightingFor = capture }
         Button("Send model to Mac", systemImage: "desktopcomputer") { sendToMac(capture, .model) }
             .disabled(sending[capture.id] != nil)
         Button("Share capture", systemImage: "square.and.arrow.up") { share(capture) }
@@ -200,6 +206,9 @@ struct CaptureListView: View {
     private func scanMenu(_ capture: Capture) -> some View {
         Button("Build on iPhone", systemImage: "cube") { build(capture) }
         Button("Rename", systemImage: "pencil") { startRename(capture) }
+        if store.metadata(for: capture)?.sentToMac != nil {
+            Button("Lighting…", systemImage: "sun.max") { lightingFor = capture }
+        }
         Button("Send photos to Mac", systemImage: "desktopcomputer") { sendToMac(capture, .photos) }
             .disabled(sending[capture.id] != nil)
         Button("Share capture", systemImage: "square.and.arrow.up") { share(capture) }

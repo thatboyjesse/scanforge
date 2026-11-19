@@ -54,6 +54,8 @@ struct CaptureMetadata: Codable {
     var sentToMac: Date?
     /// Product name the seller gave it; becomes the viewer's product name on the Mac.
     var name: String?
+    /// Web viewer lighting chosen in the app; nil means the viewer's default (Studio).
+    var lighting: Lighting?
 
     static var appVersion: String {
         let info = Bundle.main.infoDictionary
@@ -124,6 +126,16 @@ final class CaptureStore {
         try save(metadata, for: capture)
         Diagnostics.shared.log("rename", ["id": capture.id, "name": trimmed])
         reload()
+    }
+
+    /// Save the lighting (standard lighting is stored as none, like on the bench).
+    func setLighting(_ lighting: Lighting, for capture: Capture) throws {
+        var metadata = metadata(for: capture) ?? CaptureMetadata(
+            createdAt: Date(), app: CaptureMetadata.appVersion, device: .current(),
+            shots: capture.imageCount, passes: 1, onDevice: nil, interrupted: true)
+        metadata.lighting = lighting == .standard ? nil : lighting
+        try save(metadata, for: capture)
+        Diagnostics.shared.log("lighting", ["id": capture.id, "lighting": lighting.json])
     }
 
     func metadata(for capture: Capture) -> CaptureMetadata? {

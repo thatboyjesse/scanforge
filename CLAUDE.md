@@ -29,6 +29,9 @@ video/photos ─► pipeline/worker/src/video.js (frames + blur filter)
   Lighting: the bench's lighting panel (presets + sliders) previews live through `window.scanforgeApplyLighting` in
   viewer.js and saves `lighting` into manifest.json (`PATCH … { lighting }`); viewer.js applies it for shoppers, and
   cli.js keeps a product's saved name and lighting when it is re-run.
+  The iOS app has the same lighting controls (`LightingView.swift`): its preview is the real viewer page from the Mac in a
+  WKWebView (only once the model is on the Mac), and the choice is saved in capture.json (`lighting`) and PATCHed to the
+  Mac; uploads carrying `lighting` get it applied to the manifest when the pipeline finishes.
 - `supabase/migrations/`: orgs, members, `scan_jobs` (+ guard trigger, RLS), storage buckets, `view_events` analytics.
 - `pipeline/worker/src/cli.js`: local studio use (`npm run process -- --video x.mov --sku X`, or an iOS app capture zip).
 - `ios/ScanForgeCapture`: SwiftUI capture app (iOS 17+, LiDAR). Guided `ObjectCaptureSession` capture saved with depth +

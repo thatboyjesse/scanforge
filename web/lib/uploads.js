@@ -12,7 +12,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
-import { sources } from './scans.js';
+import { cleanLighting, setScanLighting, sources } from './scans.js';
 
 const repo = path.resolve(process.cwd(), '..');
 export const uploadsDir = path.join(repo, 'uploads');
@@ -109,10 +109,14 @@ export async function receiveUpload(id, kind, request) {
   const name = typeof capture?.name === 'string' ? capture.name.trim().slice(0, 120) : '';
   if (name) input.push('--name', name);
 
+  // Lighting chosen in the app; applied to the manifest once the pipeline has written it.
+  const lighting = cleanLighting(capture?.lighting);
+
   const status = {
     state: 'processing',
     kind,
     name: name || null,
+    lighting,
     receivedAt: new Date().toISOString(),
     bytes: (await fs.stat(zip)).size,
     device: capture?.device?.model ?? null,
@@ -143,6 +147,7 @@ function startPipeline(id, input, status) {
     log.end();
     // cli.js exits 3 when the model was built but failed QC.
     const state = code === 0 ? 'done' : code === 3 ? 'qc-failed' : 'failed';
+    if (state !== 'failed' && status.lighting) await setScanLighting('output', id, status.lighting).catch(() => {});
     await writeStatus(id, { ...status, state, exitCode: code, finishedAt: new Date().toISOString() });
   });
 }

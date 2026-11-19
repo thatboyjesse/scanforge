@@ -70,6 +70,46 @@ enum MacUpload {
         return try JSONDecoder().decode(List.self, from: data).uploads.first { $0.id == id }
     }
 
+    /// The shopper-facing viewer page for a capture on the Mac (embed layout: just the model).
+    static func viewerURL(for capture: Capture) -> URL? {
+        guard let base = baseURL() else { return nil }
+        var components = URLComponents(url: base.appendingPathComponent("viewer/index.html"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [
+            URLQueryItem(name: "manifest", value: "/files/output/\(capture.id)/manifest.json"),
+            URLQueryItem(name: "embed", value: "1"),
+        ]
+        return components.url
+    }
+
+    /// Whether the Mac has finished this capture (its manifest exists in output/).
+    static func isOnMac(_ capture: Capture) async throws -> Bool {
+        guard let base = baseURL() else { throw Failure(errorDescription: "Set the Mac's address first (⋯ → Mac address).") }
+        var request = URLRequest(url: base.appendingPathComponent("files/output/\(capture.id)/manifest.json"))
+        request.timeoutInterval = 6
+        let (_, response) = try await send(request, to: base)
+        return (response as? HTTPURLResponse)?.statusCode == 200
+    }
+
+    /// Save lighting on the Mac's copy; standard lighting is sent as null (the viewer's default).
+    static func setLighting(_ lighting: Lighting, for capture: Capture) async throws {
+        guard let base = baseURL() else { return }
+        struct Body: Encodable {
+            let lighting: Lighting?
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                if let lighting { try container.encode(lighting, forKey: .lighting) } else { try container.encodeNil(forKey: .lighting) }
+            }
+            enum CodingKeys: CodingKey { case lighting }
+        }
+        var request = URLRequest(url: base.appendingPathComponent("api/scans/output/\(capture.id)"))
+        request.httpMethod = "PATCH"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(Body(lighting: lighting == .standard ? nil : lighting))
+        request.timeoutInterval = 10
+        let (data, response) = try await send(request, to: base)
+        try check(response, data)
+    }
+
     /// Rename a capture already sent to the Mac (its bench copy in output/<id>/).
     static func rename(_ capture: Capture, to name: String) async throws {
         guard let base = baseURL() else { return }
