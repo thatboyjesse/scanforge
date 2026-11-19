@@ -60,8 +60,13 @@ export async function processScan({
   }
 
   log('Cleaning up in Blender');
-  const cleanupStats = await cleanup(usdz, rawGlb, { previewsDir: previews ? framesDir : undefined, removeBase });
+  const cleanupStats = await cleanup(usdz, rawGlb, {
+    previewsDir: previews ? framesDir : undefined, removeBase, sizeM: expectedSizeM,
+  });
   log(`  ${cleanupStats.trianglesIn} -> ${cleanupStats.trianglesOut} triangles, ${cleanupStats.islandsRemoved} debris pieces removed`);
+  if (cleanupStats.scaleFactor != null) {
+    log(`  rescaled x${cleanupStats.scaleFactor} to match the real size`);
+  }
   if (cleanupStats.supportRemovedMeters != null) {
     log(`  cut ${cleanupStats.supportRemovedMeters} m of floor/turntable from the base; check the model is whole`);
   }

@@ -6,7 +6,7 @@ Run headless:
         --previews frames/ --stats stats.json
 
 Steps: import -> join meshes -> [--remove-base: cut away floor/turntable] -> drop floating debris -> merge duplicate verts ->
-decimate to a triangle budget -> sit on the ground, centred -> export GLB ->
+decimate to a triangle budget -> [--size: rescale to real size] -> sit on the ground, centred -> export GLB ->
 render turntable frames (transparent PNG) -> write JSON stats.
 """
 
@@ -32,6 +32,8 @@ def parse_args():
     p.add_argument("--remove-base", action="store_true",
                    help="cut away a floor/turntable the product was scanned on (experimental: can cut into "
                         "the product when the floor wraps around it, so check the result)")
+    p.add_argument("--size", type=float,
+                   help="real longest side in metres; rescale the model to match (video scans often get scale wrong)")
     p.add_argument("--previews", help="folder for turntable PNG frames (skipped if omitted)")
     p.add_argument("--frames", type=int, default=36)
     p.add_argument("--resolution", type=int, default=1024)
@@ -216,6 +218,18 @@ def decimate(obj, target_tris):
     bpy.ops.object.modifier_apply(modifier=mod.name)
 
 
+def rescale(obj, longest):
+    """Scale the mesh so its longest side is `longest` metres. Returns the factor applied."""
+    coords = [v.co for v in obj.data.vertices]
+    current = max(max(c[i] for c in coords) - min(c[i] for c in coords) for i in range(3))
+    if current <= 0:
+        return 1.0
+    factor = longest / current
+    obj.data.transform(Matrix.Scale(factor, 4))
+    obj.data.update()
+    return factor
+
+
 def ground_and_center(obj):
     """Put the base on z=0 and centre the footprint on the origin. Returns size in metres."""
     coords = [v.co for v in obj.data.vertices]
@@ -298,6 +312,7 @@ def main():
     support_cut = remove_support(obj) if args.remove_base else None
     islands_removed = remove_debris(obj, args.island_ratio)
     decimate(obj, args.target_tris)
+    scale_factor = rescale(obj, args.size) if args.size else None
     size = ground_and_center(obj)
     export_glb(args.output)
 
@@ -310,6 +325,8 @@ def main():
         "islandsRemoved": islands_removed,
         # Height of floor/turntable cut from under the product (metres), or null if none found.
         "supportRemovedMeters": None if support_cut is None else round(support_cut, 4),
+        # Factor applied to match --size (e.g. 0.29 = reconstruction was 3.4x too big), or null.
+        "scaleFactor": None if scale_factor is None else round(scale_factor, 4),
         # Blender is Z-up; report as width (x), depth (y), height (z) in metres.
         "sizeMeters": {"x": round(size.x, 4), "y": round(size.y, 4), "z": round(size.z, 4)},
         "materials": len(obj.data.materials),

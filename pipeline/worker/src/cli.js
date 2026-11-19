@@ -8,7 +8,7 @@
 //   options: --detail preview|reduced|medium|full|raw  --ordering sequential|unordered
 //            --sensitivity high  --frames 70  --out <folder>  --no-previews
 //            --remove-base   (experimental: cut away a floor/turntable scanned with the product)
-//            --size-cm 15    (real longest side; quality check fails if the model's scale is off)
+//            --size-cm 15    (real longest side; the model is rescaled to match)
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';

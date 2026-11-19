@@ -68,7 +68,7 @@ export function evaluateQuality(facts, capture = null, { cleanup = null, expecte
   }
 
   if (expectedSizeM) {
-    // Video captures have no depth data, so Object Capture can get the scale badly wrong.
+    // Cleanup rescales to this size, so this confirms the delivered GLB really came out at it.
     const ratio = largest / expectedSizeM;
     const tol = limits.sizeTolerance;
     add('matchesExpectedSize', Math.abs(ratio - 1) <= tol, Number(ratio.toFixed(3)), `${1 - tol}-${1 + tol} x expected`);

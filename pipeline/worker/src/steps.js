@@ -36,7 +36,7 @@ export async function reconstruct(imagesDir, usdzPath, { detail = 'medium', orde
 }
 
 /** Raw model -> cleaned GLB (+ turntable frames). Returns Blender stats. */
-export async function cleanup(inputModel, glbPath, { previewsDir, removeBase = false } = {}) {
+export async function cleanup(inputModel, glbPath, { previewsDir, removeBase = false, sizeM = null } = {}) {
   const statsPath = `${glbPath}.stats.json`;
   const args = [
     '--background', '--factory-startup', '--python', config.tools.cleanupScript, '--',
@@ -46,6 +46,7 @@ export async function cleanup(inputModel, glbPath, { previewsDir, removeBase = f
     '--stats', statsPath,
   ];
   if (removeBase) args.push('--remove-base');
+  if (sizeM) args.push('--size', String(sizeM));
   if (previewsDir) {
     args.push('--previews', previewsDir,
       '--frames', String(config.output.turntableFrames),
