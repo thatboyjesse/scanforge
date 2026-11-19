@@ -56,6 +56,8 @@ struct CaptureMetadata: Codable {
     var name: String?
     /// Web viewer lighting chosen in the app; nil means the viewer's default (Studio).
     var lighting: Lighting?
+    /// model.usdz's colour texture has been sharpened (TextureSharpener), so it isn't done twice.
+    var sharpened: Bool?
 
     static var appVersion: String {
         let info = Bundle.main.infoDictionary

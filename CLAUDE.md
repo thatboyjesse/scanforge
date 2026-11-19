@@ -43,6 +43,10 @@ video/photos ─► pipeline/worker/src/video.js (frames + blur filter)
   The Xcode project uses synchronized folders: new files in `ios/ScanForgeCapture/` are picked up automatically.
   Builds with `xcodebuild -project ios/ScanForgeCapture.xcodeproj -scheme ScanForgeCapture -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`;
   running it needs a LiDAR device and a signing team chosen in Xcode.
+  iPhone builds are capped at Apple's `.reduced` detail (2048 texture, ~25k triangles; no custom detail on iOS), so
+  `TextureSharpener.swift` rewrites model.usdz with an unsharp mask on the colour texture after each build (own USDZ
+  zip writer: stored, 64-byte aligned; passes usdchecker). Capture adds Close-up shots (`requestImageCapture`) and
+  over-capture (extra photos for Mac builds).
   Crash/error tracking (`Diagnostics.swift`, no third-party service): `Documents/Diagnostics/` holds `app.log` (JSON lines),
   `activity.json` (left behind if the app dies mid-capture/build) and MetricKit crash reports. Users share it from the ⋯ menu,
   or pull it over USB: `xcrun devicectl device copy from --device <udid> --domain-type appDataContainer

@@ -15,6 +15,7 @@ struct CaptureView: View {
     @State private var session: ObjectCaptureSession?
     @State private var capture: Capture?
     @State private var passes = 1
+    @State private var closeUps = 0
     @State private var errorMessage: String?
 
     var body: some View {
@@ -124,13 +125,47 @@ struct CaptureView: View {
             .padding()
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
         case .capturing:
-            Text("Walk slowly around the product until the ring fills.")
-                .font(.callout)
+            HStack(alignment: .center, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Walk slowly around the product until the ring fills.")
+                        .font(.callout)
+                    Text("Move in close to logos, labels and stitching and tap Close-up for sharper detail.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                closeUpButton(session)
+            }
+            .padding(12)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
         case .finishing:
             ProgressView("Saving photos… keep the app open.")
         default:
             EmptyView()
         }
+    }
+
+    /// Manual shot on top of the automatic ones: close-ups put more pixels on small details, which is
+    /// what makes the texture sharper.
+    private func closeUpButton(_ session: ObjectCaptureSession) -> some View {
+        Button {
+            session.requestImageCapture()
+            closeUps += 1
+        } label: {
+            VStack(spacing: 2) {
+                Image(systemName: "camera.macro")
+                    .font(.title2)
+                    .frame(width: 56, height: 56)
+                    .background(Circle().fill(.white))
+                    .foregroundStyle(.black)
+                Text(closeUps == 0 ? "Close-up" : "Close-up · \(closeUps)")
+                    .font(.caption2.weight(.semibold))
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(!session.canRequestImageCapture)
+        .opacity(session.canRequestImageCapture ? 1 : 0.4)
+        .accessibilityLabel("Take a close-up photo")
     }
 
     private func step(_ text: String, button: String, action: @escaping () -> Void) -> some View {
@@ -164,6 +199,8 @@ struct CaptureView: View {
             self.capture = capture
             var configuration = ObjectCaptureSession.Configuration()
             configuration.checkpointDirectory = capture.checkpointDir
+            // Extra photos beyond what the phone's own build needs; Mac builds (Send photos to Mac) use them.
+            configuration.isOverCaptureEnabled = true
             let session = ObjectCaptureSession()
             session.start(imagesDirectory: capture.imagesDir, configuration: configuration)
             self.session = session
