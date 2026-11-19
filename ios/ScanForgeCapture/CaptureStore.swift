@@ -33,6 +33,8 @@ struct CaptureMetadata: Codable {
     var shots: Int
     var passes: Int
     var onDevice: OnDeviceResult?
+    /// true while capturing; still set if the app died before the photos finished saving.
+    var interrupted: Bool?
 
     struct OnDeviceResult: Codable {
         var seconds: Int

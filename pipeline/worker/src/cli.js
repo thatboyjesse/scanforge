@@ -51,6 +51,7 @@ const imagesDir = capture?.imagesDir;
 if (capture?.metadata) {
   const { device, shots, passes } = capture.metadata;
   console.log(`iOS app capture: ${shots} photos, ${passes} pass(es), ${device?.model} iOS ${device?.osVersion}, LiDAR ${device?.hasLiDAR}`);
+  if (capture.metadata.interrupted) console.warn('  warning: the app was closed while saving this capture; some photos may be missing');
 }
 
 const source = input ?? videos[0] ?? deviceModel;

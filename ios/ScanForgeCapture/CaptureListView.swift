@@ -79,7 +79,11 @@ private struct CaptureRow: View {
 
     private var summary: String {
         var parts = ["\(capture.imageCount) photos"]
-        if let metadata = store.metadata(for: capture) {
+        let metadata = store.metadata(for: capture)
+        if metadata == nil || metadata?.interrupted == true {
+            parts.append("interrupted while saving")
+        }
+        if let metadata {
             parts.append("\(metadata.passes) pass\(metadata.passes == 1 ? "" : "es")")
             if let onDevice = metadata.onDevice {
                 parts.append("built on iPhone in \(onDevice.seconds)s, \(onDevice.bytes / 1_000_000) MB")

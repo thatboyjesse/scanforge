@@ -1,5 +1,9 @@
+import OSLog
 import RealityKit
 import SwiftUI
+import UIKit
+
+private let log = Logger(subsystem: "com.jesse.scanforge.capture", category: "capture")
 
 /// Guided Object Capture: Apple's ObjectCaptureView shows the camera, the bounding box and the
 /// coverage dial; we add the buttons for each step. Photos are saved with LiDAR depth and gravity,
@@ -8,27 +12,40 @@ struct CaptureView: View {
     let onDone: (Capture?) -> Void
 
     @Environment(CaptureStore.self) private var store
-    @State private var session = ObjectCaptureSession()
+    // Created in start(), not as `@State var session = ObjectCaptureSession()`: SwiftUI runs that
+    // initial value every time the view struct is rebuilt, making throwaway sessions while the real
+    // one is running. Only one ObjectCaptureSession may exist at a time.
+    @State private var session: ObjectCaptureSession?
     @State private var capture: Capture?
     @State private var passes = 1
     @State private var errorMessage: String?
 
     var body: some View {
         ZStack {
-            if session.state != .completed {
-                ObjectCaptureView(session: session)
-                    .ignoresSafeArea()
+            if let session {
+                if session.state != .completed {
+                    ObjectCaptureView(session: session)
+                        .ignoresSafeArea()
+                }
+                VStack {
+                    topBar(session)
+                    Spacer()
+                    feedbackBanner(session)
+                    controls(session)
+                }
+                .padding()
+            } else {
+                ProgressView("Starting camera…")
             }
-            VStack {
-                topBar
-                Spacer()
-                feedbackBanner
-                controls
-            }
-            .padding()
         }
         .task { start() }
-        .onChange(of: session.state) { _, state in handle(state) }
+        .onChange(of: session?.state) { _, state in
+            if let state { handle(state) }
+        }
+        // Auto-lock during "Saving photos…" sends the app to the background, where iOS stops the
+        // camera session and can kill the app before the photos are written.
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .alert("Capture failed", isPresented: .constant(errorMessage != nil)) {
             Button("OK") { onDone(nil) }
         } message: {
@@ -38,7 +55,7 @@ struct CaptureView: View {
 
     // MARK: - Pieces
 
-    private var topBar: some View {
+    private func topBar(_ session: ObjectCaptureSession) -> some View {
         HStack {
             Button("Cancel") {
                 session.cancel()
@@ -46,6 +63,7 @@ struct CaptureView: View {
                 onDone(nil)
             }
             .buttonStyle(.bordered)
+            .disabled(session.state == .finishing)
             Spacer()
             if case .capturing = session.state {
                 Text("\(session.numberOfShotsTaken) / \(session.maximumNumberOfInputImages) photos · pass \(passes)")
@@ -57,8 +75,8 @@ struct CaptureView: View {
     }
 
     @ViewBuilder
-    private var feedbackBanner: some View {
-        if let message = feedbackMessage {
+    private func feedbackBanner(_ session: ObjectCaptureSession) -> some View {
+        if let message = feedbackMessage(session.feedback) {
             Text(message)
                 .font(.callout)
                 .padding(10)
@@ -68,7 +86,7 @@ struct CaptureView: View {
     }
 
     @ViewBuilder
-    private var controls: some View {
+    private func controls(_ session: ObjectCaptureSession) -> some View {
         switch session.state {
         case .initializing:
             ProgressView("Starting camera…")
@@ -82,7 +100,7 @@ struct CaptureView: View {
                 HStack {
                     Button("Reset box") { _ = session.resetDetection() }
                         .buttonStyle(.bordered)
-                    Button("Start capture") { session.startCapturing() }
+                    Button("Start capture") { startCapturing(session) }
                         .buttonStyle(.borderedProminent)
                 }
             }
@@ -99,8 +117,11 @@ struct CaptureView: View {
                     session.beginNewScanPass()
                 }
                 .buttonStyle(.bordered)
-                Button("Finish") { session.finish() }
-                    .buttonStyle(.bordered)
+                Button("Finish") {
+                    log.info("finish tapped: \(session.numberOfShotsTaken) shots, \(passes) passes")
+                    session.finish()
+                }
+                .buttonStyle(.bordered)
             }
             .padding()
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
@@ -108,7 +129,7 @@ struct CaptureView: View {
             Text("Walk slowly around the product until the ring fills.")
                 .font(.callout)
         case .finishing:
-            ProgressView("Saving photos…")
+            ProgressView("Saving photos… keep the app open.")
         default:
             EmptyView()
         }
@@ -121,8 +142,7 @@ struct CaptureView: View {
         }
     }
 
-    private var feedbackMessage: String? {
-        let feedback = session.feedback
+    private func feedbackMessage(_ feedback: Set<ObjectCaptureSession.Feedback>) -> String? {
         if feedback.contains(.environmentTooDark) { return "Too dark: add more light." }
         if feedback.contains(.environmentLowLight) { return "Low light: move somewhere brighter." }
         if feedback.contains(.movingTooFast) { return "Slow down." }
@@ -136,6 +156,7 @@ struct CaptureView: View {
     // MARK: - Session
 
     private func start() {
+        guard session == nil else { return }
         guard ObjectCaptureSession.isSupported else {
             errorMessage = "This device can't run guided capture. It needs an iPhone or iPad Pro with LiDAR."
             return
@@ -145,27 +166,51 @@ struct CaptureView: View {
             self.capture = capture
             var configuration = ObjectCaptureSession.Configuration()
             configuration.checkpointDirectory = capture.checkpointDir
+            let session = ObjectCaptureSession()
             session.start(imagesDirectory: capture.imagesDir, configuration: configuration)
+            self.session = session
+            log.info("started \(capture.id, privacy: .public)")
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
+    private func startCapturing(_ session: ObjectCaptureSession) {
+        // Write capture.json now, marked interrupted, so a capture cut short (app killed while
+        // saving) still carries the device report; completion clears the flag.
+        if let capture { saveMetadata(for: capture, interrupted: true) }
+        session.startCapturing()
+    }
+
     private func handle(_ state: ObjectCaptureSession.CaptureState) {
+        log.info("state \(String(describing: state), privacy: .public), thermal \(ProcessInfo.processInfo.thermalState.rawValue)")
         switch state {
         case .completed:
             guard let capture else { return onDone(nil) }
-            let metadata = CaptureMetadata(
-                createdAt: Date(), app: appVersion, device: .current(),
-                shots: capture.imageCount, passes: passes, onDevice: nil)
-            try? store.save(metadata, for: capture)
+            saveMetadata(for: capture, interrupted: false)
             store.reload()
             onDone(capture)
         case .failed(let error):
-            if let capture { store.delete(capture) }
+            log.error("failed: \(String(describing: error), privacy: .public)")
+            // Keep photos that were already written; only throw away a capture with none.
+            if let capture {
+                if capture.imageCount == 0 { store.delete(capture) } else { store.reload() }
+            }
             errorMessage = error.localizedDescription
         default:
             break
+        }
+    }
+
+    private func saveMetadata(for capture: Capture, interrupted: Bool) {
+        let metadata = CaptureMetadata(
+            createdAt: Date(), app: appVersion, device: .current(),
+            shots: capture.imageCount, passes: passes, onDevice: nil,
+            interrupted: interrupted ? true : nil)
+        do {
+            try store.save(metadata, for: capture)
+        } catch {
+            log.error("saving capture.json failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 
