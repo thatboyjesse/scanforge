@@ -10,3 +10,5 @@ captures/
 __pycache__/
 *.mov
 .claude/
+xcuserdata/
+*.xcworkspace/xcuserdata/

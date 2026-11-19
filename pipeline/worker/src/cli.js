@@ -2,6 +2,7 @@
 // Process one scan locally (studio use, no Supabase needed).
 //
 //   npm run process -- <photosFolder> --sku SHOE-001
+//   npm run process -- ~/Downloads/Capture-2026-11-19-143000.zip --sku SHOE-001   (from the iOS app)
 //   npm run process -- --video shoe.mov --sku SHOE-001
 //   npm run process -- --video top.mov --video bottom.mov --sku SHOE-001   (second pass flipped over)
 //   npm run process -- --device-model scan.usdz --sku SHOE-001
@@ -13,6 +14,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { config } from './config.js';
+import { resolveCapture } from './capture.js';
 import { buildManifest } from './manifest.js';
 import { processScan } from './pipeline.js';
 
@@ -33,18 +35,25 @@ const { values, positionals } = parseArgs({
   },
 });
 
-const imagesDir = positionals[0];
+const input = positionals[0];
 const videos = values.video.map((v) => path.resolve(v));
 const deviceModel = values['device-model'];
-if (!imagesDir && !videos.length && !deviceModel) {
-  console.error('Usage: npm run process -- <photosFolder> --sku <SKU>');
+if (!input && !videos.length && !deviceModel) {
+  console.error('Usage: npm run process -- <photosFolder | appCapture.zip> --sku <SKU>');
   console.error('       npm run process -- --video <file.mov> [--video <file2.mov>] --sku <SKU>');
   console.error('       npm run process -- --device-model <file.usdz> --sku <SKU>');
   process.exit(1);
 }
 if (values.frames) config.video.targetFrames = Number(values.frames);
 
-const source = imagesDir ?? videos[0] ?? deviceModel;
+const capture = input ? await resolveCapture(path.resolve(input)) : null;
+const imagesDir = capture?.imagesDir;
+if (capture?.metadata) {
+  const { device, shots, passes } = capture.metadata;
+  console.log(`iOS app capture: ${shots} photos, ${passes} pass(es), ${device?.model} iOS ${device?.osVersion}, LiDAR ${device?.hasLiDAR}`);
+}
+
+const source = input ?? videos[0] ?? deviceModel;
 const sku = values.sku ?? path.basename(source, path.extname(source));
 const outDir = path.resolve(values.out ?? path.join('output', sku));
 

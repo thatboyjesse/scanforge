@@ -16,7 +16,12 @@ video/photos ─► pipeline/worker/src/video.js (frames + blur filter)
 - `pipeline/worker/src/routing.js`: hybrid routing (`device` / `hybrid` / `server`) by pricing tier and iPhone capability.
 - `pipeline/worker/src/worker.js`: Supabase queue worker (`claim_next_scan_job`, SKIP LOCKED); publishes to the `models` bucket.
 - `supabase/migrations/`: orgs, members, `scan_jobs` (+ guard trigger, RLS), storage buckets, `view_events` analytics.
-- `pipeline/worker/src/cli.js`: local studio use (`npm run process -- --video x.mov --sku X`).
+- `pipeline/worker/src/cli.js`: local studio use (`npm run process -- --video x.mov --sku X`, or an iOS app capture zip).
+- `ios/ScanForgeCapture`: SwiftUI capture app (iOS 17+, LiDAR). Guided `ObjectCaptureSession` capture saved with depth +
+  gravity, `capture.json` device report for routing.js, optional on-phone reconstruction, zip + share for AirDrop.
+  The Xcode project uses synchronized folders: new files in `ios/ScanForgeCapture/` are picked up automatically.
+  Builds with `xcodebuild -project ios/ScanForgeCapture.xcodeproj -scheme ScanForgeCapture -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`;
+  running it needs a LiDAR device and a signing team chosen in Xcode.
 
 ## Status
 Written on a Windows PC, so nothing Mac-only has been run yet.
