@@ -36,8 +36,10 @@ export async function inspectGlb(glbPath) {
 /**
  * Decide whether a model is good enough to deliver.
  * `facts` comes from inspectGlb; `capture` (optional) is scanforge's `complete` event.
+ * Optional extras: `cleanup` (cleanup.py stats) and `expectedSizeM` (the product's real longest
+ * side in metres, from the seller); each adds a check only when present.
  */
-export function evaluateQuality(facts, capture = null, limits = config.quality) {
+export function evaluateQuality(facts, capture = null, { cleanup = null, expectedSizeM = null } = {}, limits = config.quality) {
   const checks = [];
   const add = (name, pass, value, limit) => checks.push({ name, pass, value, limit });
 
@@ -55,6 +57,21 @@ export function evaluateQuality(facts, capture = null, limits = config.quality) 
     const ratio = capture.images ? rejected / capture.images : 1;
     add('enoughImages', capture.images >= limits.minImages, capture.images, `>= ${limits.minImages}`);
     add('imagesUsable', ratio <= limits.maxRejectedImageRatio, Number(ratio.toFixed(3)), `<= ${limits.maxRejectedImageRatio}`);
+  }
+
+  if (cleanup?.supportRemovedMeters != null) {
+    // GLB is Y-up. A base cut that keeps only a sliver of the original height has probably
+    // cut into the product (floor wrapping around it looks like a support).
+    const kept = facts.sizeMeters[1];
+    const ratio = kept / (kept + cleanup.supportRemovedMeters);
+    add('baseCutKeptProduct', ratio >= limits.minKeptHeightRatio, Number(ratio.toFixed(3)), `>= ${limits.minKeptHeightRatio}`);
+  }
+
+  if (expectedSizeM) {
+    // Cleanup rescales to this size, so this confirms the delivered GLB really came out at it.
+    const ratio = largest / expectedSizeM;
+    const tol = limits.sizeTolerance;
+    add('matchesExpectedSize', Math.abs(ratio - 1) <= tol, Number(ratio.toFixed(3)), `${1 - tol}-${1 + tol} x expected`);
   }
 
   const passed = checks.filter((c) => c.pass).length;

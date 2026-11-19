@@ -8,3 +8,10 @@ captures/
 .env
 .DS_Store
 __pycache__/
+*.mov
+.claude/
+xcuserdata/
+*.xcworkspace/xcuserdata/
+Capture-*.zip
+.next/
+/uploads/

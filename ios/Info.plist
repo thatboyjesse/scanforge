@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Merged with the generated Info.plist. Lets captures show up in the Files app and in Finder over USB. -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<!-- scanforge://mac?address=… from the QR on the web/ bench fills in the Mac address. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.jesse.scanforge.capture</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>scanforge</string>
+			</array>
+		</dict>
+	</array>
+	<!-- Temporary Wi-Fi transfer to the studio Mac (MacUpload.swift) is plain http on the local network. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

@@ -130,4 +130,4 @@ The Swift tool and Blender script need a Mac with Blender installed. They have n
 - [ ] Host the viewer (for example on Vercel) and test AR on real Android phones and iPhones
 - [ ] Per-product share previews (Open Graph tags need a server-rendered page; this belongs in the portal)
 - [ ] Retailer portal (Next.js + Supabase) with Paystack billing
-- [ ] iOS capture app (`ObjectCaptureSession`) that reports device capability and uploads in the background
+- [ ] iOS capture app: guided `ObjectCaptureSession` capture with LiDAR depth and gravity, on-device reconstruction, background uploads (plan in `CLAUDE.md`)

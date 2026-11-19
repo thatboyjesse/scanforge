@@ -8,7 +8,8 @@
   <meta name="theme-color" content="#f4f2ee" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="viewer.css">
-  <script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@4.0.0/dist/model-viewer.min.js"></script>
+  <!-- Self-hosted (vendor/, see vendor/README.md): the CDN copy took 30 s+ on Nigerian networks and stalled on phones. -->
+  <script type="module" src="vendor/model-viewer.min.js"></script>
   <script type="module" src="viewer.js"></script>
 </head>
 <body>
@@ -27,6 +28,7 @@
       shadow-softness="0.8"
       environment-image="neutral"
       exposure="1"
+      tone-mapping="neutral"
       ar
       ar-modes="webxr scene-viewer quick-look"
       ar-scale="fixed"

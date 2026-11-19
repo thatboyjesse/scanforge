@@ -36,7 +36,7 @@ export async function reconstruct(imagesDir, usdzPath, { detail = 'medium', orde
 }
 
 /** Raw model -> cleaned GLB (+ turntable frames). Returns Blender stats. */
-export async function cleanup(inputModel, glbPath, { previewsDir } = {}) {
+export async function cleanup(inputModel, glbPath, { previewsDir, removeBase = false, sizeM = null } = {}) {
   const statsPath = `${glbPath}.stats.json`;
   const args = [
     '--background', '--factory-startup', '--python', config.tools.cleanupScript, '--',
@@ -45,6 +45,8 @@ export async function cleanup(inputModel, glbPath, { previewsDir } = {}) {
     '--target-tris', String(config.output.targetTriangles),
     '--stats', statsPath,
   ];
+  if (removeBase) args.push('--remove-base');
+  if (sizeM) args.push('--size', String(sizeM));
   if (previewsDir) {
     args.push('--previews', previewsDir,
       '--frames', String(config.output.turntableFrames),
@@ -71,6 +73,23 @@ export async function optimize(inputGlb, outputGlb, { textureSize = config.outpu
     textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [textureSize, textureSize], quality: 85 }),
     meshopt({ encoder: MeshoptEncoder, level: 'medium' }),
   );
+  await io.write(outputGlb, doc);
+  return (await fs.stat(outputGlb)).size;
+}
+
+/**
+ * Editing copy of a web GLB for Blender and other tools: Meshopt geometry unpacked and WebP
+ * textures turned into PNG (same resolution), so any glTF importer opens it. For scans made before
+ * the pipeline kept model-full.glb; texture detail is whatever the web GLB kept.
+ */
+export async function decompress(inputGlb, outputGlb) {
+  await MeshoptDecoder.ready;
+  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
+  const doc = await io.read(inputGlb);
+  await doc.transform(textureCompress({ encoder: sharp, targetFormat: 'png' }));
+  for (const ext of doc.getRoot().listExtensionsUsed()) {
+    if (['EXT_meshopt_compression', 'EXT_texture_webp', 'KHR_mesh_quantization'].includes(ext.extensionName)) ext.dispose();
+  }
   await io.write(outputGlb, doc);
   return (await fs.stat(outputGlb)).size;
 }

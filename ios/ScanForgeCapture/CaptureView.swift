@@ -1,0 +1,258 @@
+import RealityKit
+import SwiftUI
+import UIKit
+
+/// Guided Object Capture: Apple's ObjectCaptureView shows the camera, the bounding box and the
+/// coverage dial; we add the buttons for each step. Photos are saved with LiDAR depth and gravity,
+/// which video frames lack, so reconstruction gets real-world scale and an upright model.
+struct CaptureView: View {
+    let onDone: (Capture?) -> Void
+
+    @Environment(CaptureStore.self) private var store
+    // Created in start(), not as `@State var session = ObjectCaptureSession()`: SwiftUI runs that
+    // initial value every time the view struct is rebuilt, making throwaway sessions while the real
+    // one is running. Only one ObjectCaptureSession may exist at a time.
+    @State private var session: ObjectCaptureSession?
+    @State private var capture: Capture?
+    @State private var passes = 1
+    @State private var closeUps = 0
+    @State private var errorMessage: String?
+
+    var body: some View {
+        ZStack {
+            if let session {
+                if session.state != .completed {
+                    ObjectCaptureView(session: session)
+                        .ignoresSafeArea()
+                }
+                VStack {
+                    topBar(session)
+                    Spacer()
+                    feedbackBanner(session)
+                    controls(session)
+                }
+                .padding()
+            } else {
+                ProgressView("Starting camera…")
+            }
+        }
+        .task { start() }
+        .onChange(of: session?.state) { _, state in
+            if let state { handle(state) }
+        }
+        // Auto-lock during "Saving photos…" sends the app to the background, where iOS stops the
+        // camera session and can kill the app before the photos are written.
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .alert("Capture failed", isPresented: .constant(errorMessage != nil)) {
+            Button("OK") { onDone(nil) }
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
+    // MARK: - Pieces
+
+    private func topBar(_ session: ObjectCaptureSession) -> some View {
+        HStack {
+            Button("Cancel") {
+                Diagnostics.shared.end("capture", ["result": "cancelled", "shots": "\(session.numberOfShotsTaken)"])
+                session.cancel()
+                if let capture { store.delete(capture) }
+                onDone(nil)
+            }
+            .buttonStyle(.bordered)
+            .disabled(session.state == .finishing)
+            Spacer()
+            if case .capturing = session.state {
+                Text("\(session.numberOfShotsTaken) / \(session.maximumNumberOfInputImages) photos · pass \(passes)")
+                    .font(.footnote.monospacedDigit())
+                    .padding(8)
+                    .background(.ultraThinMaterial, in: Capsule())
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func feedbackBanner(_ session: ObjectCaptureSession) -> some View {
+        if let message = feedbackMessage(session.feedback) {
+            Text(message)
+                .font(.callout)
+                .padding(10)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                .padding(.bottom, 8)
+        }
+    }
+
+    @ViewBuilder
+    private func controls(_ session: ObjectCaptureSession) -> some View {
+        switch session.state {
+        case .initializing:
+            ProgressView("Starting camera…")
+        case .ready:
+            step("Point at the product on a plain surface.", button: "Continue") {
+                _ = session.startDetecting()
+            }
+        case .detecting:
+            VStack(spacing: 12) {
+                Text("Adjust the box so it just fits the product.").font(.callout)
+                HStack {
+                    Button("Reset box") { _ = session.resetDetection() }
+                        .buttonStyle(.bordered)
+                    Button("Start capture") { startCapturing(session) }
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+        case .capturing where session.userCompletedScanPass:
+            VStack(spacing: 12) {
+                Text("Pass \(passes) done.").font(.headline)
+                Button("Flip the product and scan the underside") {
+                    passes += 1
+                    session.beginNewScanPassAfterFlip()
+                }
+                .buttonStyle(.borderedProminent)
+                Button("Scan again from a lower angle") {
+                    passes += 1
+                    session.beginNewScanPass()
+                }
+                .buttonStyle(.bordered)
+                Button("Finish") {
+                    Diagnostics.shared.log("capture.finishTapped", ["shots": "\(session.numberOfShotsTaken)", "passes": "\(passes)"])
+                    session.finish()
+                }
+                .buttonStyle(.bordered)
+            }
+            .padding()
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        case .capturing:
+            HStack(alignment: .center, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Walk slowly around the product until the ring fills.")
+                        .font(.callout)
+                    Text("Move in close to logos, labels and stitching and tap Close-up for sharper detail.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                closeUpButton(session)
+            }
+            .padding(12)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        case .finishing:
+            ProgressView("Saving photos… keep the app open.")
+        default:
+            EmptyView()
+        }
+    }
+
+    /// Manual shot on top of the automatic ones: close-ups put more pixels on small details, which is
+    /// what makes the texture sharper.
+    private func closeUpButton(_ session: ObjectCaptureSession) -> some View {
+        Button {
+            session.requestImageCapture()
+            closeUps += 1
+        } label: {
+            VStack(spacing: 2) {
+                Image(systemName: "camera.macro")
+                    .font(.title2)
+                    .frame(width: 56, height: 56)
+                    .background(Circle().fill(.white))
+                    .foregroundStyle(.black)
+                Text(closeUps == 0 ? "Close-up" : "Close-up · \(closeUps)")
+                    .font(.caption2.weight(.semibold))
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(!session.canRequestImageCapture)
+        .opacity(session.canRequestImageCapture ? 1 : 0.4)
+        .accessibilityLabel("Take a close-up photo")
+    }
+
+    private func step(_ text: String, button: String, action: @escaping () -> Void) -> some View {
+        VStack(spacing: 12) {
+            Text(text).font(.callout).multilineTextAlignment(.center)
+            Button(button, action: action).buttonStyle(.borderedProminent)
+        }
+    }
+
+    private func feedbackMessage(_ feedback: Set<ObjectCaptureSession.Feedback>) -> String? {
+        if feedback.contains(.environmentTooDark) { return "Too dark: add more light." }
+        if feedback.contains(.environmentLowLight) { return "Low light: move somewhere brighter." }
+        if feedback.contains(.movingTooFast) { return "Slow down." }
+        if feedback.contains(.objectTooClose) { return "Move back a little." }
+        if feedback.contains(.objectTooFar) { return "Move closer." }
+        if feedback.contains(.outOfFieldOfView) { return "Keep the product in view." }
+        if feedback.contains(.objectNotFlippable) { return "This product shouldn't be flipped: scan again from a lower angle instead." }
+        return nil
+    }
+
+    // MARK: - Session
+
+    private func start() {
+        guard session == nil else { return }
+        guard ObjectCaptureSession.isSupported else {
+            errorMessage = "This device can't run guided capture. It needs an iPhone or iPad Pro with LiDAR."
+            return
+        }
+        do {
+            let capture = try store.makeCapture()
+            self.capture = capture
+            var configuration = ObjectCaptureSession.Configuration()
+            configuration.checkpointDirectory = capture.checkpointDir
+            // Extra photos beyond what the phone's own build needs; Mac builds (Send photos to Mac) use them.
+            configuration.isOverCaptureEnabled = true
+            let session = ObjectCaptureSession()
+            session.start(imagesDirectory: capture.imagesDir, configuration: configuration)
+            self.session = session
+            Diagnostics.shared.begin("capture", ["id": capture.id])
+        } catch {
+            Diagnostics.shared.error("capture.startFailed", error)
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func startCapturing(_ session: ObjectCaptureSession) {
+        // Write capture.json now, marked interrupted, so a capture cut short (app killed while
+        // saving) still carries the device report; completion clears the flag.
+        if let capture { saveMetadata(for: capture, interrupted: true) }
+        session.startCapturing()
+    }
+
+    private func handle(_ state: ObjectCaptureSession.CaptureState) {
+        Diagnostics.shared.log("capture.state", [
+            "state": String(describing: state),
+            "shots": "\(session?.numberOfShotsTaken ?? 0)",
+            "thermal": DeviceReport.thermalStateName(ProcessInfo.processInfo.thermalState),
+        ])
+        switch state {
+        case .completed:
+            guard let capture else { return onDone(nil) }
+            saveMetadata(for: capture, interrupted: false)
+            Diagnostics.shared.end("capture", ["result": "completed", "id": capture.id, "photos": "\(capture.imageCount)", "passes": "\(passes)"])
+            store.reload()
+            onDone(capture)
+        case .failed(let error):
+            Diagnostics.shared.error("capture.failed", error, ["photos": "\(capture?.imageCount ?? 0)"])
+            Diagnostics.shared.end("capture", ["result": "failed"], level: .error)
+            // Keep photos that were already written; only throw away a capture with none.
+            if let capture {
+                if capture.imageCount == 0 { store.delete(capture) } else { store.reload() }
+            }
+            errorMessage = error.localizedDescription
+        default:
+            break
+        }
+    }
+
+    private func saveMetadata(for capture: Capture, interrupted: Bool) {
+        let metadata = CaptureMetadata(
+            createdAt: Date(), app: CaptureMetadata.appVersion, device: .current(),
+            shots: capture.imageCount, passes: passes, onDevice: nil,
+            interrupted: interrupted ? true : nil)
+        do {
+            try store.save(metadata, for: capture)
+        } catch {
+            Diagnostics.shared.error("capture.saveMetadataFailed", error, ["id": capture.id])
+        }
+    }
+}

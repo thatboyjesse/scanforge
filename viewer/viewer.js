@@ -1,12 +1,13 @@
 import { config } from './config.js';
 
-// Decoder for Meshopt-compressed GLBs (what the pipeline produces).
-const MESHOPT_DECODER = 'https://cdn.jsdelivr.net/npm/meshoptimizer@0.22.0/meshopt_decoder.js';
+// Decoder for Meshopt-compressed GLBs (what the pipeline produces), self-hosted next to this file.
+const MESHOPT_DECODER = new URL('vendor/meshopt_decoder.js', import.meta.url).href;
 
 const $ = (id) => document.getElementById(id);
 const viewer = $('viewer');
 const params = new URLSearchParams(location.search);
-const embedded = params.get('embed') === '1' || window.self !== window.top;
+// Inside an iframe means embedded, unless ?embed=0 says otherwise (the web/ test bench previews the full page in one).
+const embedded = params.has('embed') ? params.get('embed') === '1' : window.self !== window.top;
 const modelPath = params.get('m'); // "<org_id>/<job_id>"
 
 if (embedded) document.documentElement.classList.add('embed');
@@ -36,18 +37,29 @@ async function loadManifest() {
   const manifest = await res.json();
   if (!manifest.glb) throw new Error('This product has no 3D model yet.');
   const resolve = (file) => (file ? new URL(file, url).href : null);
-  return { ...manifest, glb: resolve(manifest.glb), usdz: resolve(manifest.usdz), poster: resolve(manifest.poster) };
+  return {
+    ...manifest,
+    glb: resolve(manifest.glb),
+    usdz: resolve(manifest.usdz),
+    poster: resolve(manifest.poster),
+    thumbnail: resolve(manifest.thumbnail),
+  };
 }
 
 // ---------------------------------------------------------------- analytics
 
+// crypto.randomUUID only exists on secure pages (https, localhost); plain http on the LAN
+// (phones testing against the Mac, the iOS app's preview) needs the fallback.
+const randomId = () =>
+  crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+
 const session = (() => {
   try {
     let id = sessionStorage.getItem('sf_session');
-    if (!id) sessionStorage.setItem('sf_session', (id = crypto.randomUUID()));
+    if (!id) sessionStorage.setItem('sf_session', (id = randomId()));
     return id;
   } catch {
-    return crypto.randomUUID();
+    return randomId();
   }
 })();
 
@@ -147,6 +159,81 @@ $('embed').addEventListener('click', async () => {
 
 $('ar-launch').addEventListener('click', () => track('ar_click', { once: false }));
 
+// ---------------------------------------------------------------- lighting
+
+// Optional `lighting` in the manifest, set per product on the bench (web/). Anything missing or
+// out of range keeps the defaults in index.html. Shape:
+//   { environment: 'neutral'|'legacy', exposure: 0.2-3, shadowIntensity: 0-1, shadowSoftness: 0-1,
+//     toneMapping: 'neutral'|'aces'|'agx' }
+const range = (min, max) => (v) => (typeof v === 'number' && v >= min && v <= max ? String(v) : null);
+const oneOf = (...allowed) => (v) => (allowed.includes(v) ? v : null);
+const LIGHTING = {
+  environment: ['environment-image', oneOf('neutral', 'legacy')],
+  exposure: ['exposure', range(0.2, 3)],
+  shadowIntensity: ['shadow-intensity', range(0, 1)],
+  shadowSoftness: ['shadow-softness', range(0, 1)],
+  toneMapping: ['tone-mapping', oneOf('neutral', 'aces', 'agx')],
+};
+const DEFAULT_LIGHTING = Object.fromEntries(
+  Object.entries(LIGHTING).map(([key, [attr]]) => [key, viewer.getAttribute(attr)]),
+);
+
+function applyLighting(lighting = {}) {
+  for (const [key, [attr, check]] of Object.entries(LIGHTING)) {
+    const value = check(lighting?.[key]) ?? DEFAULT_LIGHTING[key];
+    if (value == null) viewer.removeAttribute(attr);
+    else viewer.setAttribute(attr, value);
+  }
+}
+
+// The bench previews lighting edits live through this before they are saved.
+window.scanforgeApplyLighting = applyLighting;
+
+// ---------------------------------------------------------------- thumbnail
+
+// Product shot the bench and the iOS app save as the thumbnail after a lighting change, so cards
+// show the lighting shoppers get. Taken from manifest.thumbnailOrbit (an angle someone chose), or a
+// three-quarter view, unless `orbit: 'current'` keeps the view on screen.
+const DEFAULT_SHOT_ORBIT = '-25deg 72deg auto';
+const SHOT_PIXELS = 1024; // rendered size, whatever size the viewer has on screen
+let thumbnailOrbit = null;
+
+async function snapshot({ orbit } = {}) {
+  if (!viewer.loaded) await new Promise((r) => viewer.addEventListener('load', r, { once: true }));
+  const { theta, phi, radius } = viewer.getCameraOrbit();
+  const current = `${theta}rad ${phi}rad ${radius}m`;
+  const shotOrbit = orbit === 'current' ? current : orbit ?? thumbnailOrbit ?? DEFAULT_SHOT_ORBIT;
+
+  const autoRotate = viewer.autoRotate;
+  viewer.autoRotate = false;
+  // Render at SHOT_PIXELS: model-viewer draws at its CSS size x devicePixelRatio, so size the
+  // element for the shot and put it back afterwards. It must stay on screen (model-viewer stops
+  // rendering when it isn't intersecting the viewport), so it's made invisible instead.
+  const style = viewer.getAttribute('style');
+  const cssSize = SHOT_PIXELS / (window.devicePixelRatio || 1);
+  viewer.style.cssText += `;position:fixed;left:0;top:0;width:${cssSize}px;height:${cssSize}px;opacity:0;pointer-events:none;`;
+  await new Promise((r) => setTimeout(r, 150)); // let model-viewer notice the resize
+  viewer.resetTurntableRotation(0);
+  viewer.cameraOrbit = shotOrbit;
+  viewer.jumpCameraToGoal();
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const blob = await viewer.toBlob({ mimeType: 'image/png', idealAspect: true });
+
+  if (style == null) viewer.removeAttribute('style');
+  else viewer.setAttribute('style', style);
+  viewer.cameraOrbit = current;
+  viewer.jumpCameraToGoal();
+  viewer.autoRotate = autoRotate;
+  const dataUrl = await new Promise((r) => {
+    const reader = new FileReader();
+    reader.onload = () => r(reader.result);
+    reader.readAsDataURL(blob);
+  });
+  return { dataUrl, orbit: orbit === 'current' ? current : null };
+}
+
+window.scanforgeSnapshot = snapshot;
+
 // ---------------------------------------------------------------- viewer
 
 viewer.addEventListener('progress', (e) => {
@@ -197,8 +284,11 @@ async function start() {
   $('dims').hidden = !dims;
   $('panel').hidden = false;
 
+  applyLighting(manifest.lighting);
   viewer.alt = `3D model of ${manifest.name}`;
-  if (manifest.poster) viewer.poster = manifest.poster;
+  // The lit thumbnail matches what loads next; the pipeline's Blender poster is the fallback.
+  thumbnailOrbit = manifest.thumbnailOrbit ?? null;
+  if (manifest.thumbnail || manifest.poster) viewer.poster = manifest.thumbnail ?? manifest.poster;
   if (manifest.usdz) viewer.iosSrc = manifest.usdz;
   viewer.src = manifest.glb;
 }

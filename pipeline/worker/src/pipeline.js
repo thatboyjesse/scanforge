@@ -25,6 +25,8 @@ export async function processScan({
   ordering,
   sensitivity = 'normal',
   previews = true,
+  removeBase = false,
+  expectedSizeM = null,
   log = console.log,
 }) {
   const hasCapture = Boolean(imagesDir) || videos.length > 0;
@@ -36,7 +38,8 @@ export async function processScan({
   await fs.mkdir(scratch, { recursive: true });
 
   const usdz = path.join(outDir, 'model.usdz');
-  const rawGlb = path.join(scratch, 'clean.glb');
+  // Cleaned in Blender but not compressed: kept as the editing/Blender download.
+  const rawGlb = path.join(outDir, 'model-full.glb');
   const glb = path.join(outDir, 'model.glb');
   const framesDir = path.join(scratch, 'frames');
   const started = Date.now();
@@ -58,8 +61,16 @@ export async function processScan({
   }
 
   log('Cleaning up in Blender');
-  const cleanupStats = await cleanup(usdz, rawGlb, { previewsDir: previews ? framesDir : undefined });
+  const cleanupStats = await cleanup(usdz, rawGlb, {
+    previewsDir: previews ? framesDir : undefined, removeBase, sizeM: expectedSizeM,
+  });
   log(`  ${cleanupStats.trianglesIn} -> ${cleanupStats.trianglesOut} triangles, ${cleanupStats.islandsRemoved} debris pieces removed`);
+  if (cleanupStats.scaleFactor != null) {
+    log(`  rescaled x${cleanupStats.scaleFactor} to match the real size`);
+  }
+  if (cleanupStats.supportRemovedMeters != null) {
+    log(`  cut ${cleanupStats.supportRemovedMeters} m of floor/turntable from the base; check the model is whole`);
+  }
 
   log('Optimising GLB');
   const bytes = await optimize(rawGlb, glb);
@@ -68,7 +79,7 @@ export async function processScan({
   const media = previews ? await makeMedia(framesDir, outDir) : {};
 
   const facts = await inspectGlb(glb);
-  const quality = evaluateQuality(facts, capture);
+  const quality = evaluateQuality(facts, capture, { cleanup: cleanupStats, expectedSizeM });
   log(quality.pass ? 'Quality check passed' : `Quality check FAILED: ${quality.failed.join(', ')}`);
 
   const report = {
@@ -85,6 +96,8 @@ export async function processScan({
       ...(media.poster && { poster: 'poster.webp' }),
       ...(media.video && { video: 'spin.mp4' }),
     },
+    // Local downloads, not published to the public models bucket (too heavy for shoppers).
+    downloads: { full: 'model-full.glb' },
   };
   await fs.writeFile(path.join(outDir, 'report.json'), JSON.stringify(report, null, 2));
   await fs.rm(scratch, { recursive: true, force: true });
