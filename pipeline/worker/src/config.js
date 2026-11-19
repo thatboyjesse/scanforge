@@ -18,7 +18,7 @@ export const config = {
   },
   output: {
     targetTriangles: num('TARGET_TRIANGLES', 100_000),
-    textureSize: num('TEXTURE_SIZE', 2048),
+    textureSize: num('TEXTURE_SIZE', 4096), // Object Capture bakes 4096; 2048 visibly blurs fine surface detail
     turntableFrames: num('TURNTABLE_FRAMES', 36),
     previewResolution: num('PREVIEW_RESOLUTION', 1024),
   },
