@@ -78,3 +78,24 @@ test('quality check flags bad scans', () => {
   ]);
   assert.equal(q.score, 0.14);
 });
+
+test('quality check flags a base cut that kept only a sliver of the model', () => {
+  // Real runs of the same video: good cuts kept ~half the height, the bad one cut the product in half.
+  const good = { triangles: 4456, hasBaseColorTexture: true, sizeMeters: [0.18, 0.329, 0.212], bytes: 240e3 };
+  const bad = { triangles: 2718, hasBaseColorTexture: true, sizeMeters: [0.217, 0.157, 0.129], bytes: 230e3 };
+  const okQ = evaluateQuality(good, null, { cleanup: { supportRemovedMeters: 0.3425 } });
+  const badQ = evaluateQuality(bad, null, { cleanup: { supportRemovedMeters: 0.592 } });
+  assert.equal(okQ.pass, true, JSON.stringify(okQ.failed));
+  assert.deepEqual(badQ.failed, ['baseCutKeptProduct']);
+  // No base cut: no check.
+  assert.ok(!evaluateQuality(bad, null, { cleanup: { supportRemovedMeters: null } }).checks
+    .some((c) => c.name === 'baseCutKeptProduct'));
+});
+
+test('quality check compares scale with the expected size when given', () => {
+  // A ~15 cm power bank that came out 0.33 m tall from a video without depth data.
+  const facts = { triangles: 4456, hasBaseColorTexture: true, sizeMeters: [0.18, 0.329, 0.212], bytes: 240e3 };
+  assert.deepEqual(evaluateQuality(facts, null, { expectedSizeM: 0.15 }).failed, ['matchesExpectedSize']);
+  assert.equal(evaluateQuality(facts, null, { expectedSizeM: 0.3 }).pass, true);
+  assert.ok(!evaluateQuality(facts).checks.some((c) => c.name === 'matchesExpectedSize'));
+});

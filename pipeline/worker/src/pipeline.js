@@ -26,6 +26,7 @@ export async function processScan({
   sensitivity = 'normal',
   previews = true,
   removeBase = false,
+  expectedSizeM = null,
   log = console.log,
 }) {
   const hasCapture = Boolean(imagesDir) || videos.length > 0;
@@ -72,7 +73,7 @@ export async function processScan({
   const media = previews ? await makeMedia(framesDir, outDir) : {};
 
   const facts = await inspectGlb(glb);
-  const quality = evaluateQuality(facts, capture);
+  const quality = evaluateQuality(facts, capture, { cleanup: cleanupStats, expectedSizeM });
   log(quality.pass ? 'Quality check passed' : `Quality check FAILED: ${quality.failed.join(', ')}`);
 
   const report = {
