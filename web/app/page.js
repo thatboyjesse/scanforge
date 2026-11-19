@@ -59,7 +59,8 @@ export default async function Home() {
                   <div className="upload-main">
                     {ready ? <Link href={`/scan/output/${encodeURIComponent(u.id)}`}><strong>{u.id}</strong></Link> : <strong>{u.id}</strong>}
                     <span className="muted small">
-                      {[u.device, u.photos && `${u.photos} photos`, u.onDeviceSeconds && `built on phone in ${u.onDeviceSeconds}s`,
+                      {[u.kind === 'photos' ? 'photos, building on Mac' : 'phone model', u.device, u.photos && `${u.photos} photos`,
+                        u.kind !== 'photos' && u.onDeviceSeconds && `built on phone in ${u.onDeviceSeconds}s`,
                         formatBytes(u.bytes), `received ${formatDate(u.receivedAt)}`].filter(Boolean).join(' · ')}
                     </span>
                     {failedLogs[u.id] && <pre className="log">{failedLogs[u.id]}</pre>}

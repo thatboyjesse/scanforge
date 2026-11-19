@@ -18,8 +18,10 @@ video/photos ─► pipeline/worker/src/video.js (frames + blur filter)
 - `web/`: Next.js (App Router, plain JS) viewer test bench, the seed of the retailer portal. `npm run dev` in `web/`, then
   http://localhost:3000 lists local scans (`output/`, `pipeline/worker/output/`) and previews the real `viewer/` page at phone,
   tablet, desktop and embed sizes with load time, plus a QR code to open it on a phone on the same Wi-Fi for AR.
-  TEMPORARY Wi-Fi transfer: the app's "Send to Mac" POSTs model.usdz + capture.json to `/api/uploads` on the bench
-  (`web/lib/uploads.js`), which unzips into `uploads/<id>/` and runs `cli.js --device-model` into `output/<id>/`.
+  TEMPORARY Wi-Fi transfer: the app POSTs a zip to `/api/uploads` on the bench (`web/lib/uploads.js`), which unzips
+  into `uploads/<id>/` and runs `cli.js` into `output/<id>/`: "Send model to Mac" (built models, `kind=model`,
+  model.usdz + capture.json, cleanup only via `--device-model`) or "Send photos to Mac" (unbuilt scans,
+  `kind=photos`, Images/ + capture.json, full Mac reconstruction).
   No auth; replace with Supabase storage uploads (iOS plan step 3).
 - `supabase/migrations/`: orgs, members, `scan_jobs` (+ guard trigger, RLS), storage buckets, `view_events` analytics.
 - `pipeline/worker/src/cli.js`: local studio use (`npm run process -- --video x.mov --sku X`, or an iOS app capture zip).

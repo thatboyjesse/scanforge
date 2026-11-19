@@ -1,7 +1,9 @@
 // TEMPORARY: phone -> Mac over Wi-Fi until real uploads (Supabase storage + queue) exist.
-// The iOS app POSTs a zip (model.usdz + capture.json) to /api/uploads; we unzip it into
-// uploads/<id>/ and run the normal pipeline on the phone's model (`--device-model`), which writes
-// output/<id>/ for the bench. No auth: only run this on a network you trust.
+// The iOS app POSTs a zip to /api/uploads; we unzip it into uploads/<id>/ and run the normal
+// pipeline, which writes output/<id>/ for the bench. Two kinds:
+//   kind=model   model.usdz + capture.json, built on the phone -> cleanup only (`--device-model`)
+//   kind=photos  the capture folder (Images/ + capture.json), not built -> full Mac reconstruction
+// No auth: only run this on a network you trust.
 import { execFile, spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -15,7 +17,7 @@ import { sources } from './scans.js';
 const repo = path.resolve(process.cwd(), '..');
 export const uploadsDir = path.join(repo, 'uploads');
 const workerDir = path.join(repo, 'pipeline', 'worker');
-const MAX_BYTES = 300 * 1024 * 1024;
+const MAX_BYTES = 1024 * 1024 * 1024; // a few hundred HEIC photos
 
 export const validId = (id) => typeof id === 'string' && /^[\w-]{1,80}$/.test(id);
 
@@ -44,7 +46,7 @@ export async function logTail(id, lines = 12) {
 }
 
 /** Save the zip from the request body, unpack it and start the pipeline. */
-export async function receiveUpload(id, request) {
+export async function receiveUpload(id, kind, request) {
   const current = await readStatus(id);
   if (current?.state === 'processing') return { status: 409, body: { error: 'Already processing this capture.' } };
 
@@ -58,20 +60,29 @@ export async function receiveUpload(id, request) {
   const zip = path.join(dir, 'upload.zip');
   await pipeline(Readable.fromWeb(request.body), createWriteStream(zip));
 
-  // The app zips a folder named <id> holding model.usdz and capture.json.
+  // The app zips a folder named <id>: model.usdz + capture.json, or Images/ + capture.json.
   const unpacked = path.join(dir, 'files');
   try {
     await promisify(execFile)('ditto', ['-x', '-k', zip, unpacked]);
   } catch {
     return { status: 400, body: { error: 'Not a valid zip.' } };
   }
-  const model = await findFile(unpacked, 'model.usdz');
-  if (!model) return { status: 400, body: { error: 'The upload has no model.usdz.' } };
-  const metaFile = await findFile(unpacked, 'capture.json');
+  let input;
+  if (kind === 'photos') {
+    const images = await findEntry(unpacked, 'Images', (e) => e.isDirectory());
+    if (!images) return { status: 400, body: { error: 'The upload has no Images folder.' } };
+    input = ['--detail', 'medium', path.dirname(images)]; // the capture folder; cli.js reads Images/ + capture.json
+  } else {
+    const model = await findEntry(unpacked, 'model.usdz', (e) => e.isFile());
+    if (!model) return { status: 400, body: { error: 'The upload has no model.usdz.' } };
+    input = ['--device-model', model];
+  }
+  const metaFile = await findEntry(unpacked, 'capture.json', (e) => e.isFile());
   const capture = metaFile ? JSON.parse(await fs.readFile(metaFile, 'utf8').catch(() => 'null')) : null;
 
   const status = {
     state: 'processing',
+    kind,
     receivedAt: new Date().toISOString(),
     bytes: (await fs.stat(zip)).size,
     device: capture?.device?.model ?? null,
@@ -79,20 +90,20 @@ export async function receiveUpload(id, request) {
     onDeviceSeconds: capture?.onDevice?.seconds ?? null,
   };
   await writeStatus(id, status);
-  startPipeline(id, model, status);
+  startPipeline(id, input, status);
   return { status: 202, body: { ok: true, id, state: 'processing' } };
 }
 
-async function findFile(dir, name) {
+async function findEntry(dir, name, test) {
   const entries = await fs.readdir(dir, { recursive: true, withFileTypes: true }).catch(() => []);
-  const hit = entries.find((e) => e.isFile() && e.name === name && !e.parentPath.includes('__MACOSX'));
+  const hit = entries.find((e) => test(e) && e.name === name && !e.parentPath.includes('__MACOSX'));
   return hit ? path.join(hit.parentPath, hit.name) : null;
 }
 
-function startPipeline(id, model, status) {
+function startPipeline(id, input, status) {
   const out = path.join(sources.output, id);
   const log = createWriteStream(path.join(uploadsDir, id, 'process.log'));
-  const child = spawn(process.execPath, ['src/cli.js', '--device-model', model, '--sku', id, '--out', out], {
+  const child = spawn(process.execPath, ['src/cli.js', ...input, '--sku', id, '--out', out], {
     cwd: workerDir,
     stdio: ['ignore', 'pipe', 'pipe'],
   });

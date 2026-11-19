@@ -1,10 +1,18 @@
 import Foundation
 
-/// TEMPORARY: send a built model to the Mac over Wi-Fi, until real uploads (Supabase storage +
-/// queue) exist. The Mac side is the web/ test bench (`npm run dev` in web/): POST /api/uploads
-/// takes a zip of model.usdz + capture.json, runs the pipeline on it, and the result shows up at
-/// http://<mac>:3000. The address is typed once in the app (the bench home page shows it).
+/// TEMPORARY: send captures to the Mac over Wi-Fi, until real uploads (Supabase storage + queue)
+/// exist. The Mac side is the web/ test bench (`npm run dev` in web/): POST /api/uploads takes a
+/// zip, runs the pipeline on it, and the result shows up at http://<mac>:3000. The address is
+/// typed once in the app (the bench home page shows it).
 enum MacUpload {
+    enum Content: String {
+        /// A model built on the phone (model.usdz + capture.json, a few MB): the Mac only cleans it up.
+        case model
+        /// The photos of a scan not built yet (Images/ + capture.json, ~100 MB): the Mac builds it at
+        /// higher quality than the phone can.
+        case photos
+    }
+
     struct Failure: LocalizedError {
         let errorDescription: String?
     }
@@ -34,23 +42,30 @@ enum MacUpload {
         return (try? JSONDecoder().decode(Pong.self, from: data))?.name ?? base.host() ?? "Mac"
     }
 
-    /// Zip model.usdz + capture.json and upload them. Returns the bench page for the result.
-    static func send(_ capture: Capture) async throws -> URL {
+    /// Zip what `content` needs and upload it. `progress` gets 0...1 while the zip is sent.
+    /// Returns the bench page for the result.
+    static func send(
+        _ capture: Capture, _ content: Content, progress: @escaping @Sendable (Double) -> Void = { _ in }
+    ) async throws -> URL {
         guard let base = baseURL() else { throw Failure(errorDescription: "Set the Mac's address first (⋯ → Mac address).") }
 
-        let zip = try await Task.detached { try makeZip(capture) }.value
+        let zip = try await Task.detached { try makeZip(capture, content) }.value
         defer { try? FileManager.default.removeItem(at: zip) }
 
         var components = URLComponents(url: base.appendingPathComponent("api/uploads"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "id", value: capture.id)]
+        components.queryItems = [
+            URLQueryItem(name: "id", value: capture.id),
+            URLQueryItem(name: "kind", value: content.rawValue),
+        ]
         var request = URLRequest(url: components.url!)
         request.httpMethod = "POST"
         request.setValue("application/zip", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 120
+        request.timeoutInterval = content == .photos ? 600 : 120
 
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await URLSession.shared.upload(for: request, fromFile: zip)
+            (data, response) = try await URLSession.shared.upload(
+                for: request, fromFile: zip, delegate: UploadProgress(onProgress: progress))
         } catch {
             throw unreachable(base, error)
         }
@@ -60,8 +75,18 @@ enum MacUpload {
 
     // MARK: - Helpers
 
-    /// Only what the Mac needs: the model and the device report, not the photos.
-    private static func makeZip(_ capture: Capture) throws -> URL {
+    private static func makeZip(_ capture: Capture, _ content: Content) throws -> URL {
+        switch content {
+        case .photos:
+            // A scan's folder is just Images/ + capture.json, which is what the Mac wants.
+            return try CaptureStore.zip(folder: capture.folder, name: "\(capture.id)-photos")
+        case .model:
+            return try makeModelZip(capture)
+        }
+    }
+
+    /// Only the model and the device report, not the photos.
+    private static func makeModelZip(_ capture: Capture) throws -> URL {
         let fm = FileManager.default
         let staging = fm.temporaryDirectory.appendingPathComponent("MacUpload-\(UUID().uuidString)", isDirectory: true)
         let folder = staging.appendingPathComponent(capture.id, isDirectory: true)
@@ -88,6 +113,20 @@ enum MacUpload {
             the iPhone is on the same Wi-Fi, and Local Network access is allowed for ScanForge in Settings. \
             (\(error.localizedDescription))
             """)
+    }
+
+    private final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        let onProgress: @Sendable (Double) -> Void
+
+        init(onProgress: @escaping @Sendable (Double) -> Void) {
+            self.onProgress = onProgress
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                        totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+            guard totalBytesExpectedToSend > 0 else { return }
+            onProgress(Double(totalBytesSent) / Double(totalBytesExpectedToSend))
+        }
     }
 
     private static func check(_ response: URLResponse, _ data: Data) throws {

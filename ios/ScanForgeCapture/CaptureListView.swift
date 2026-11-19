@@ -12,7 +12,8 @@ struct CaptureListView: View {
     @State private var pendingDelete: DeleteRequest?
     @State private var errorMessage: String?
     @State private var interrupted = Diagnostics.shared.interruptedActivity
-    @State private var sending: Set<Capture.ID> = []
+    /// Upload progress (0...1) per capture while it is being sent to the Mac.
+    @State private var sending: [Capture.ID: Double] = [:]
     @State private var showingMacSettings = false
     @State private var notice: Notice?
 
@@ -100,7 +101,7 @@ struct CaptureListView: View {
             SectionHeader(title: "Models", count: models.count, detail: "Tap to view in 3D and AR")
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
                 ForEach(models) { capture in
-                    ModelCard(capture: capture, metadata: store.metadata(for: capture), sending: sending.contains(capture.id))
+                    ModelCard(capture: capture, metadata: store.metadata(for: capture), sending: sending[capture.id] != nil)
                         .onTapGesture { previewURL = capture.modelURL }
                         .contextMenu { modelMenu(capture) }
                         .overlay(alignment: .topTrailing) {
@@ -120,11 +121,12 @@ struct CaptureListView: View {
                         capture: capture,
                         metadata: store.metadata(for: capture),
                         progress: building[capture.id],
+                        sendProgress: sending[capture.id],
                         onBuild: { build(capture) })
                         .contextMenu { scanMenu(capture) }
                         .overlay(alignment: .topTrailing) {
                             Menu { scanMenu(capture) } label: { MoreButton() }
-                                .disabled(building[capture.id] != nil)
+                                .disabled(building[capture.id] != nil || sending[capture.id] != nil)
                         }
                     if capture.id != scans.last?.id {
                         Divider().padding(.leading, 84)
@@ -164,8 +166,8 @@ struct CaptureListView: View {
     @ViewBuilder
     private func modelMenu(_ capture: Capture) -> some View {
         Button("View in 3D / AR", systemImage: "arkit") { previewURL = capture.modelURL }
-        Button("Send to Mac", systemImage: "desktopcomputer") { sendToMac(capture) }
-            .disabled(sending.contains(capture.id))
+        Button("Send model to Mac", systemImage: "desktopcomputer") { sendToMac(capture, .model) }
+            .disabled(sending[capture.id] != nil)
         Button("Share capture", systemImage: "square.and.arrow.up") { share(capture) }
         Divider()
         Button("Delete model, keep photos", systemImage: "cube.transparent") {
@@ -179,6 +181,8 @@ struct CaptureListView: View {
     @ViewBuilder
     private func scanMenu(_ capture: Capture) -> some View {
         Button("Build on iPhone", systemImage: "cube") { build(capture) }
+        Button("Send photos to Mac", systemImage: "desktopcomputer") { sendToMac(capture, .photos) }
+            .disabled(sending[capture.id] != nil)
         Button("Share capture", systemImage: "square.and.arrow.up") { share(capture) }
         Divider()
         Button("Delete scan", systemImage: "trash", role: .destructive) {
@@ -210,31 +214,40 @@ struct CaptureListView: View {
         }
     }
 
-    private func sendToMac(_ capture: Capture) {
+    private func sendToMac(_ capture: Capture, _ content: MacUpload.Content) {
         guard MacUpload.baseURL() != nil else {
             showingMacSettings = true
             return
         }
-        sending.insert(capture.id)
-        Diagnostics.shared.log("sendToMac.begin", ["id": capture.id, "mac": MacUpload.address])
+        sending[capture.id] = 0
+        // A photo upload takes a while; auto-lock would suspend it.
+        UIApplication.shared.isIdleTimerDisabled = true
+        Diagnostics.shared.log("sendToMac.begin", ["id": capture.id, "kind": content.rawValue, "mac": MacUpload.address])
         Task {
             do {
-                let link = try await MacUpload.send(capture)
+                let link = try await MacUpload.send(capture, content) { fraction in
+                    Task { @MainActor in
+                        if sending[capture.id] != nil { sending[capture.id] = fraction }
+                    }
+                }
                 if var metadata = store.metadata(for: capture) {
                     metadata.sentToMac = Date()
                     try? store.save(metadata, for: capture)
                 }
-                Diagnostics.shared.log("sendToMac.end", ["id": capture.id])
+                Diagnostics.shared.log("sendToMac.end", ["id": capture.id, "kind": content.rawValue])
                 notice = Notice(
-                    title: "Sent to Mac",
-                    message: "The Mac is cleaning it up and making the web version. It appears in the test bench in about a minute.",
+                    title: content == .photos ? "Photos sent to Mac" : "Model sent to Mac",
+                    message: content == .photos
+                        ? "The Mac is building the model from the photos. It appears in the test bench in about 3 minutes."
+                        : "The Mac is cleaning it up and making the web version. It appears in the test bench in about a minute.",
                     link: link)
                 store.reload()
             } catch {
                 Diagnostics.shared.error("sendToMac.failed", error, ["id": capture.id])
                 errorMessage = error.localizedDescription
             }
-            sending.remove(capture.id)
+            sending[capture.id] = nil
+            if sending.isEmpty { UIApplication.shared.isIdleTimerDisabled = false }
         }
     }
 
@@ -370,6 +383,7 @@ private struct ScanRow: View {
     let capture: Capture
     let metadata: CaptureMetadata?
     let progress: Double?
+    var sendProgress: Double?
     let onBuild: () -> Void
 
     var body: some View {
@@ -390,9 +404,14 @@ private struct ScanRow: View {
                         Text("Building… \(Int(progress * 100))%").font(.caption)
                     }
                 }
+                if let sendProgress {
+                    ProgressView(value: sendProgress) {
+                        Text(sendProgress == 0 ? "Preparing photos…" : "Sending to Mac… \(Int(sendProgress * 100))%").font(.caption)
+                    }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if progress == nil {
+            if progress == nil && sendProgress == nil {
                 Button("Build", action: onBuild)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
@@ -407,6 +426,7 @@ private struct ScanRow: View {
     private var summary: String {
         var parts = ["\(capture.imageCount) photos"]
         if let passes = metadata?.passes { parts.append("\(passes) pass\(passes == 1 ? "" : "es")") }
+        if metadata?.sentToMac != nil { parts.append("photos sent to Mac") }
         return parts.joined(separator: " · ")
     }
 }
