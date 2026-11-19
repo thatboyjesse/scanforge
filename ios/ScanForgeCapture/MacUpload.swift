@@ -110,6 +110,76 @@ enum MacUpload {
         try check(response, data)
     }
 
+    /// Finished-product downloads from the Mac (web/lib/downloads.js), named after the product.
+    enum DownloadFormat: String, CaseIterable, Identifiable {
+        case zip, full, glb, usdz
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .zip: "Everything (.zip)"
+            case .full: "For Blender (.glb)"
+            case .glb: "Web model (.glb)"
+            case .usdz: "Apple USDZ (.usdz)"
+            }
+        }
+        var systemImage: String {
+            switch self {
+            case .zip: "doc.zipper"
+            case .full: "cube"
+            case .glb: "globe"
+            case .usdz: "arkit"
+            }
+        }
+    }
+
+    /// Download a finished product from the Mac into a temp folder; returns the file (named by the
+    /// Mac, e.g. "Dunks (Blender).glb"). `progress` gets 0...1 once bytes start arriving.
+    static func download(
+        _ capture: Capture, _ format: DownloadFormat, progress: @escaping @Sendable (Double) -> Void = { _ in }
+    ) async throws -> URL {
+        guard let base = baseURL() else { throw Failure(errorDescription: "Set the Mac's address first (⋯ → Mac address).") }
+        var components = URLComponents(
+            url: base.appendingPathComponent("api/scans/output/\(capture.id)/download"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "format", value: format.rawValue)]
+        var request = URLRequest(url: components.url!)
+        request.timeoutInterval = 600 // the Mac builds the zip / Blender copy before sending
+
+        let (downloaded, response): (URL, URLResponse)
+        do {
+            (downloaded, response) = try await URLSession.shared.download(
+                for: request, delegate: DownloadProgress(onProgress: progress))
+        } catch {
+            throw unreachable(base, error)
+        }
+        if (response as? HTTPURLResponse)?.statusCode == 404 {
+            throw Failure(errorDescription: "This model isn't on the Mac yet. Send it to the Mac first.")
+        }
+        try check(response, (try? Data(contentsOf: downloaded)) ?? Data())
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Download-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(response.suggestedFilename ?? "\(capture.id).\(format == .full ? "glb" : format.rawValue)")
+        try FileManager.default.moveItem(at: downloaded, to: file)
+        return file
+    }
+
+    private final class DownloadProgress: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+        let onProgress: @Sendable (Double) -> Void
+
+        init(onProgress: @escaping @Sendable (Double) -> Void) {
+            self.onProgress = onProgress
+        }
+
+        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
+                        totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+            guard totalBytesExpectedToWrite > 0 else { return }
+            onProgress(Double(totalBytesWritten) / Double(totalBytesExpectedToWrite))
+        }
+
+        // Required by the protocol; the async download(for:) call hands back the file itself.
+        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
+    }
+
     /// Rename a capture already sent to the Mac (its bench copy in output/<id>/).
     static func rename(_ capture: Capture, to name: String) async throws {
         guard let base = baseURL() else { return }

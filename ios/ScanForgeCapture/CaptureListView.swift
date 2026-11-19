@@ -190,6 +190,14 @@ struct CaptureListView: View {
         Button("View in 3D / AR", systemImage: "arkit") { previewURL = capture.modelURL }
         Button("Rename", systemImage: "pencil") { startRename(capture) }
         Button("Lighting…", systemImage: "sun.max") { lightingFor = capture }
+        Menu("Download", systemImage: "arrow.down.circle") {
+            ForEach(MacUpload.DownloadFormat.allCases) { format in
+                Button(format.title, systemImage: format.systemImage) { download(capture, format) }
+            }
+            Divider()
+            Button("Phone model (.usdz)", systemImage: "iphone") { sharePhoneModel(capture) }
+        }
+        .disabled(sending[capture.id] != nil)
         Button("Send model to Mac", systemImage: "desktopcomputer") { sendToMac(capture, .model) }
             .disabled(sending[capture.id] != nil)
         Button("Share capture", systemImage: "square.and.arrow.up") { share(capture) }
@@ -208,6 +216,12 @@ struct CaptureListView: View {
         Button("Rename", systemImage: "pencil") { startRename(capture) }
         if store.metadata(for: capture)?.sentToMac != nil {
             Button("Lighting…", systemImage: "sun.max") { lightingFor = capture }
+            Menu("Download from Mac", systemImage: "arrow.down.circle") {
+                ForEach(MacUpload.DownloadFormat.allCases) { format in
+                    Button(format.title, systemImage: format.systemImage) { download(capture, format) }
+                }
+            }
+            .disabled(sending[capture.id] != nil)
         }
         Button("Send photos to Mac", systemImage: "desktopcomputer") { sendToMac(capture, .photos) }
             .disabled(sending[capture.id] != nil)
@@ -263,6 +277,48 @@ struct CaptureListView: View {
             } catch {
                 Diagnostics.shared.error("renameOnMac.failed", error, ["id": capture.id])
             }
+        }
+    }
+
+    /// Fetch the finished product from the Mac, then offer it in the share sheet (Save to Files, AirDrop…).
+    private func download(_ capture: Capture, _ format: MacUpload.DownloadFormat) {
+        guard MacUpload.baseURL() != nil else {
+            showingMacSettings = true
+            return
+        }
+        sending[capture.id] = Transfer(phase: .downloading, label: "Preparing \(format.title) on the Mac…")
+        Diagnostics.shared.log("download.begin", ["id": capture.id, "format": format.rawValue])
+        Task {
+            do {
+                let file = try await MacUpload.download(capture, format) { fraction in
+                    Task { @MainActor in
+                        guard sending[capture.id] != nil else { return }
+                        sending[capture.id] = Transfer(
+                            phase: .downloading, fraction: fraction, label: "Downloading… \(Int(fraction * 100))%")
+                    }
+                }
+                Diagnostics.shared.log("download.end", ["id": capture.id, "format": format.rawValue, "file": file.lastPathComponent])
+                sending[capture.id] = nil
+                shareURL = file
+            } catch {
+                Diagnostics.shared.error("download.failed", error, ["id": capture.id, "format": format.rawValue])
+                sending[capture.id] = nil
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    /// The phone's own model.usdz (raw, not cleaned up), named after the product.
+    private func sharePhoneModel(_ capture: Capture) {
+        let name = store.displayName(for: capture).replacingOccurrences(of: "/", with: "-")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Share-\(UUID().uuidString)", isDirectory: true)
+        let file = folder.appendingPathComponent("\(name) (iPhone).usdz")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: capture.modelURL, to: file)
+            shareURL = file
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -435,7 +491,7 @@ private struct Notice {
 
 /// One Send to Mac in progress.
 struct Transfer: Equatable {
-    enum Phase { case preparing, uploading, processing }
+    enum Phase { case preparing, uploading, processing, downloading }
     var phase: Phase
     /// 0...1, or nil while zipping (no progress available).
     var fraction: Double?
@@ -455,7 +511,7 @@ private struct TransferBar: View {
             }
             Text(transfer.label).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
-        .tint(transfer.phase == .processing ? .green : .accentColor)
+        .tint(transfer.phase == .processing ? .green : transfer.phase == .downloading ? .blue : .accentColor)
         .animation(.easeOut(duration: 0.3), value: transfer.fraction)
     }
 }

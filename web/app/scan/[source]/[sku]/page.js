@@ -3,6 +3,7 @@ import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import QRCode from 'qrcode';
 import { formatBytes, formatDate, formatDims } from '../../../../lib/format.js';
+import { FORMATS } from '../../../../lib/downloads.js';
 import { getScan, localHost } from '../../../../lib/scans.js';
 import QcBadge from '../../../QcBadge.js';
 import { DeleteScanButton, EditableName } from '../../../ScanActions.js';
@@ -100,6 +101,31 @@ export default async function ScanPage({ params }) {
               <video src={`${scan.base}/${manifest.video}`} autoPlay loop muted playsInline />
             </section>
           )}
+
+          <section className="panel">
+            <h2>Download</h2>
+            <ul className="downloads">
+              {Object.entries(FORMATS).map(([format, { label, detail }]) => {
+                const bytes = format === 'full'
+                  ? scan.files.find((f) => f.name === 'model-full.glb')?.bytes
+                  : format === 'glb' ? scan.glbBytes
+                  : format === 'usdz' ? scan.files.find((f) => f.name === manifest.usdz)?.bytes
+                  : null;
+                if (format === 'usdz' && !manifest.usdz) return null;
+                return (
+                  <li key={format}>
+                    <a className={`btn download${format === 'zip' ? ' primary' : ''}`}
+                      href={`/api/scans/${scan.source}/${encodeURIComponent(scan.sku)}/download?format=${format}`}>
+                      <span>{label}</span>
+                      <span className="small">{bytes ? formatBytes(bytes) : format === 'full' ? 'made on first download' : ''}</span>
+                    </a>
+                    <span className="muted small">{detail}</span>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="muted small" style={{ margin: 0 }}>Files are named after the product. Lighting is a viewer setting, so it comes in the zip as product.json.</p>
+          </section>
 
           <section className="panel">
             <h2>Files</h2>

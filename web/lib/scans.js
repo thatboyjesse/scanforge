@@ -54,6 +54,7 @@ export async function getScan(source, sku) {
     report,
     files,
     glbBytes,
+    dir,
     updatedAt: manifest.updatedAt ?? (await fs.stat(/*turbopackIgnore: true*/ dir)).mtime.toISOString(),
     // URL prefix the files route serves this folder under.
     base: `/files/${source}/${encodeURIComponent(sku)}`,

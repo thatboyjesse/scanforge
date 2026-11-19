@@ -77,6 +77,23 @@ export async function optimize(inputGlb, outputGlb, { textureSize = config.outpu
   return (await fs.stat(outputGlb)).size;
 }
 
+/**
+ * Editing copy of a web GLB for Blender and other tools: Meshopt geometry unpacked and WebP
+ * textures turned into PNG (same resolution), so any glTF importer opens it. For scans made before
+ * the pipeline kept model-full.glb; texture detail is whatever the web GLB kept.
+ */
+export async function decompress(inputGlb, outputGlb) {
+  await MeshoptDecoder.ready;
+  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
+  const doc = await io.read(inputGlb);
+  await doc.transform(textureCompress({ encoder: sharp, targetFormat: 'png' }));
+  for (const ext of doc.getRoot().listExtensionsUsed()) {
+    if (['EXT_meshopt_compression', 'EXT_texture_webp', 'KHR_mesh_quantization'].includes(ext.extensionName)) ext.dispose();
+  }
+  await io.write(outputGlb, doc);
+  return (await fs.stat(outputGlb)).size;
+}
+
 /** Turntable PNG frames -> poster.webp + spin.mp4 (white background, for WhatsApp/Instagram). */
 export async function makeMedia(framesDir, outDir) {
   const frames = (await fs.readdir(framesDir)).filter((f) => f.endsWith('.png')).sort();

@@ -22,7 +22,7 @@ const types = {
 const notFound = () => new Response('Not found', { status: 404 });
 
 /** Stream a file, with Range support (Safari won't play mp4 without it). */
-export async function serveFile(file, request) {
+export async function serveFile(file, request, extraHeaders = {}) {
   const stat = await fs.stat(file).catch(() => null);
   if (!stat?.isFile()) return notFound();
 
@@ -30,6 +30,7 @@ export async function serveFile(file, request) {
     'Content-Type': types[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'no-cache', // scans get re-run under the same name
+    ...extraHeaders,
   };
 
   const range = request.headers.get('range')?.match(/^bytes=(\d*)-(\d*)$/);
@@ -48,6 +49,12 @@ export async function serveFile(file, request) {
   return new Response(Readable.toWeb(createReadStream(file)), {
     headers: { ...headers, 'Content-Length': String(stat.size) },
   });
+}
+
+/** Content-Disposition for a download, with a UTF-8 filename for names like "Café chair". */
+export function attachment(filename) {
+  const ascii = filename.replace(/[^\x20-\x7e]|"/g, '_');
+  return { 'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}` };
 }
 
 export { notFound };

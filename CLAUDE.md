@@ -32,6 +32,10 @@ video/photos ─► pipeline/worker/src/video.js (frames + blur filter)
   The iOS app has the same lighting controls (`LightingView.swift`): its preview is the real viewer page from the Mac in a
   WKWebView (only once the model is on the Mac), and the choice is saved in capture.json (`lighting`) and PATCHed to the
   Mac; uploads carrying `lighting` get it applied to the manifest when the pipeline finishes.
+  Downloads (`web/lib/downloads.js`, `GET /api/scans/<source>/<sku>/download?format=zip|full|glb|usdz`, also in the app's
+  Download menu): files named after the product; `full` is `model-full.glb` (the cleaned, uncompressed GLB the pipeline
+  now keeps, not published to the bucket) or, for older scans, made once from model.glb by `decompress()` in steps.js.
+  Gotcha: the dev server often keeps stale copies of `web/lib/*.js` after edits; restart `npm run dev`.
 - `supabase/migrations/`: orgs, members, `scan_jobs` (+ guard trigger, RLS), storage buckets, `view_events` analytics.
 - `pipeline/worker/src/cli.js`: local studio use (`npm run process -- --video x.mov --sku X`, or an iOS app capture zip).
 - `ios/ScanForgeCapture`: SwiftUI capture app (iOS 17+, LiDAR). Guided `ObjectCaptureSession` capture saved with depth +
