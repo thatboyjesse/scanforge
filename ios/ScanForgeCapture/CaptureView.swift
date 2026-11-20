@@ -25,10 +25,13 @@ struct CaptureView: View {
                     ObjectCaptureView(session: session)
                         .ignoresSafeArea()
                 }
-                VStack {
+                // Text goes at the top and only buttons at the bottom, so nothing covers the object and
+                // Apple's coverage ring around it.
+                VStack(spacing: 8) {
                     topBar(session)
-                    Spacer()
+                    instructions(session)
                     feedbackBanner(session)
+                    Spacer()
                     controls(session)
                 }
                 .padding()
@@ -73,37 +76,67 @@ struct CaptureView: View {
         }
     }
 
+    /// What to do now, at the top of the screen.
     @ViewBuilder
-    private func feedbackBanner(_ session: ObjectCaptureSession) -> some View {
-        if let message = feedbackMessage(session.feedback) {
-            Text(message)
-                .font(.callout)
+    private func instructions(_ session: ObjectCaptureSession) -> some View {
+        let text: (String, String?)? = switch session.state {
+        case .ready: ("Point at the product on a plain surface.", nil)
+        case .detecting: ("Adjust the box so it just fits the product.", nil)
+        case .capturing where session.userCompletedScanPass: nil
+        case .capturing: ("Walk slowly around the product until the ring fills.",
+                          "Move in close to logos, labels and stitching and tap Close-up for sharper detail.")
+        default: nil
+        }
+        if let (title, detail) = text {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.callout.weight(.semibold))
+                if let detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        } else if case .finishing = session.state {
+            ProgressView("Saving photos… keep the app open.")
                 .padding(10)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
-                .padding(.bottom, 8)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
         }
     }
 
+    /// Warnings from Object Capture (too dark, too fast…), under the instructions.
+    @ViewBuilder
+    private func feedbackBanner(_ session: ObjectCaptureSession) -> some View {
+        if let message = feedbackMessage(session.feedback) {
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.orange)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .transition(.opacity)
+                .animation(.easeOut(duration: 0.2), value: message)
+        }
+    }
+
+    /// Buttons only; kept small and to the sides while capturing.
     @ViewBuilder
     private func controls(_ session: ObjectCaptureSession) -> some View {
         switch session.state {
         case .initializing:
             ProgressView("Starting camera…")
         case .ready:
-            step("Point at the product on a plain surface.", button: "Continue") {
-                _ = session.startDetecting()
-            }
+            Button("Continue") { _ = session.startDetecting() }
+                .buttonStyle(.borderedProminent)
         case .detecting:
-            VStack(spacing: 12) {
-                Text("Adjust the box so it just fits the product.").font(.callout)
-                HStack {
-                    Button("Reset box") { _ = session.resetDetection() }
-                        .buttonStyle(.bordered)
-                    Button("Start capture") { startCapturing(session) }
-                        .buttonStyle(.borderedProminent)
-                }
+            HStack {
+                Button("Reset box") { _ = session.resetDetection() }
+                    .buttonStyle(.bordered)
+                Button("Start capture") { startCapturing(session) }
+                    .buttonStyle(.borderedProminent)
             }
         case .capturing where session.userCompletedScanPass:
+            // The ring is full at this point, so this panel can sit over it.
             VStack(spacing: 12) {
                 Text("Pass \(passes) done.").font(.headline)
                 Button("Flip the product and scan the underside") {
@@ -125,21 +158,10 @@ struct CaptureView: View {
             .padding()
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
         case .capturing:
-            HStack(alignment: .center, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Walk slowly around the product until the ring fills.")
-                        .font(.callout)
-                    Text("Move in close to logos, labels and stitching and tap Close-up for sharper detail.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
+            HStack {
+                Spacer()
                 closeUpButton(session)
             }
-            .padding(12)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
-        case .finishing:
-            ProgressView("Saving photos… keep the app open.")
         default:
             EmptyView()
         }
@@ -166,13 +188,6 @@ struct CaptureView: View {
         .disabled(!session.canRequestImageCapture)
         .opacity(session.canRequestImageCapture ? 1 : 0.4)
         .accessibilityLabel("Take a close-up photo")
-    }
-
-    private func step(_ text: String, button: String, action: @escaping () -> Void) -> some View {
-        VStack(spacing: 12) {
-            Text(text).font(.callout).multilineTextAlignment(.center)
-            Button(button, action: action).buttonStyle(.borderedProminent)
-        }
     }
 
     private func feedbackMessage(_ feedback: Set<ObjectCaptureSession.Feedback>) -> String? {
