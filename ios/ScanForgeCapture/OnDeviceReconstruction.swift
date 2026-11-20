@@ -33,9 +33,5 @@ enum OnDeviceReconstruction {
         guard FileManager.default.fileExists(atPath: capture.modelURL.path) else {
             throw Failure(errorDescription: "Reconstruction finished without a model.")
         }
-
-        // iOS only builds at .reduced detail, whose colour texture is soft; crisp it up (~0.5 s).
-        let url = capture.modelURL
-        _ = try await Task.detached(priority: .userInitiated) { try TextureSharpener.sharpen(usdz: url) }.value
     }
 }

@@ -194,9 +194,6 @@ struct CaptureListView: View {
         Button("View in 3D / AR", systemImage: "arkit") { previewURL = capture.modelURL }
         Button("Rename", systemImage: "pencil") { startRename(capture) }
         Button("Lighting…", systemImage: "sun.max") { lightingFor = capture }
-        if store.metadata(for: capture)?.sharpened != true {
-            Button("Sharpen texture", systemImage: "wand.and.sparkles") { sharpen(capture) }
-        }
         Menu("Download", systemImage: "arrow.down.circle") {
             ForEach(MacUpload.DownloadFormat.allCases) { format in
                 Button(format.title, systemImage: format.systemImage) { download(capture, format) }
@@ -326,29 +323,6 @@ struct CaptureListView: View {
         if updated { store.reload() }
     }
 
-    /// For models built before builds were sharpened automatically.
-    private func sharpen(_ capture: Capture) {
-        sending[capture.id] = Transfer(phase: .preparing, label: "Sharpening texture…")
-        let url = capture.modelURL
-        Task {
-            do {
-                let count = try await Task.detached(priority: .userInitiated) { try TextureSharpener.sharpen(usdz: url) }.value
-                var metadata = store.metadata(for: capture) ?? CaptureMetadata(
-                    createdAt: Date(), app: CaptureMetadata.appVersion, device: .current(),
-                    shots: capture.imageCount, passes: 1, onDevice: nil, interrupted: true)
-                metadata.sharpened = true
-                try store.save(metadata, for: capture)
-                Diagnostics.shared.log("sharpen", ["id": capture.id, "textures": "\(count)"])
-                store.reload()
-                if count == 0 { errorMessage = "No colour texture found in this model." }
-            } catch {
-                Diagnostics.shared.error("sharpen.failed", error, ["id": capture.id])
-                errorMessage = error.localizedDescription
-            }
-            sending[capture.id] = nil
-        }
-    }
-
     /// The phone's own model.usdz (raw, not cleaned up), named after the product.
     private func sharePhoneModel(_ capture: Capture) {
         let name = store.displayName(for: capture).replacingOccurrences(of: "/", with: "-")
@@ -460,10 +434,6 @@ struct CaptureListView: View {
             do {
                 try await OnDeviceReconstruction.build(capture) { building[capture.id] = $0 }
                 try? FileManager.default.removeItem(at: capture.thumbnailURL) // was a shot of the previous model
-                if var metadata = store.metadata(for: capture) {
-                    metadata.sharpened = true
-                    try? store.save(metadata, for: capture)
-                }
                 Diagnostics.shared.end("build", [
                     "result": "completed", "id": capture.id,
                     "seconds": "\(Int(Date().timeIntervalSince(started)))", "bytes": "\(capture.modelBytes)",
