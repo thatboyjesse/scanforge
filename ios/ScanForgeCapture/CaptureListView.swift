@@ -18,6 +18,7 @@ struct CaptureListView: View {
     @State private var notice: Notice?
     @State private var renaming: Capture?
     @State private var lightingFor: Capture?
+    @State private var retrying: RetryRequest?
     @State private var newName = ""
 
     private var models: [Capture] { store.captures.filter(\.hasModel) }
@@ -89,6 +90,11 @@ struct CaptureListView: View {
                 Button("Cancel", role: .cancel) {}
             } message: { capture in
                 Text("Shown in the app and as the product name on the web viewer. Captured \(capture.title).")
+            }
+            .sheet(item: $retrying) { request in
+                RetryOnMacView(capture: request.capture, failure: request.failure) { detail, hard in
+                    retryOnMac(request.capture, detail: detail, hardProduct: hard)
+                }
             }
             .sheet(item: $lightingFor) { capture in
                 LightingView(capture: capture)
@@ -220,6 +226,8 @@ struct CaptureListView: View {
         Button("Rename", systemImage: "pencil") { startRename(capture) }
         if store.metadata(for: capture)?.sentToMac != nil {
             Button("Lighting…", systemImage: "sun.max") { lightingFor = capture }
+            Button("Retry on Mac…", systemImage: "arrow.clockwise") { retrying = RetryRequest(capture: capture) }
+                .disabled(sending[capture.id] != nil)
             Menu("Download from Mac", systemImage: "arrow.down.circle") {
                 ForEach(MacUpload.DownloadFormat.allCases) { format in
                     Button(format.title, systemImage: format.systemImage) { download(capture, format) }
@@ -373,8 +381,11 @@ struct CaptureListView: View {
                     notice = Notice(title: "Ready on the Mac", message: "\(store.displayName(for: capture)) is cleaned up and ready in the test bench.", link: link)
                 case "qc-failed":
                     notice = Notice(title: "Built, but it failed the quality checks", message: "The test bench shows which checks failed.", link: link)
+                case "failed" where content == .photos:
+                    // Offer other settings straight away; this is how hard products get built.
+                    retrying = RetryRequest(capture: capture, failure: result?.error)
                 case "failed":
-                    errorMessage = "The Mac couldn't process \(store.displayName(for: capture)). The test bench shows the log."
+                    errorMessage = "The Mac couldn't process \(store.displayName(for: capture)). \(result?.error ?? "The test bench shows the log.")"
                 default:
                     notice = Notice(title: "Sent to Mac", message: "The upload finished, but the app lost track of the Mac's progress. Check the test bench.", link: link)
                 }
@@ -387,6 +398,35 @@ struct CaptureListView: View {
             if !sending.values.contains(where: { $0.phase != .processing }) {
                 UIApplication.shared.isIdleTimerDisabled = false
             }
+        }
+    }
+
+    /// Rebuild a scan's photos on the Mac with other settings, following its progress like a send.
+    private func retryOnMac(_ capture: Capture, detail: MacUpload.Detail, hardProduct: Bool) {
+        sending[capture.id] = Transfer(phase: .processing, fraction: 0, label: "Starting on Mac…")
+        Diagnostics.shared.log("retryOnMac.begin", ["id": capture.id, "detail": detail.rawValue, "hard": "\(hardProduct)"])
+        Task {
+            do {
+                try await MacUpload.retry(capture, detail: detail, hardProduct: hardProduct)
+                let result = await followMac(capture)
+                Diagnostics.shared.log("retryOnMac.end", ["id": capture.id, "state": result?.state ?? "unknown"])
+                let link = MacUpload.baseURL()?.appendingPathComponent("scan/output/\(capture.id)")
+                switch result?.state {
+                case "done":
+                    notice = Notice(title: "Ready on the Mac", message: "\(store.displayName(for: capture)) built at \(detail.title.lowercased()) detail.", link: link)
+                case "qc-failed":
+                    notice = Notice(title: "Built, but it failed the quality checks", message: "The test bench shows which checks failed.", link: link)
+                case "failed":
+                    sending[capture.id] = nil
+                    retrying = RetryRequest(capture: capture, failure: result?.error)
+                default:
+                    notice = Notice(title: "Retry started", message: "The app lost track of the Mac's progress. Check the test bench.", link: link)
+                }
+            } catch {
+                Diagnostics.shared.error("retryOnMac.failed", error, ["id": capture.id])
+                errorMessage = error.localizedDescription
+            }
+            sending[capture.id] = nil
         }
     }
 
@@ -497,6 +537,12 @@ private struct SectionHeader: View {
             Text(detail).font(.footnote).foregroundStyle(.secondary)
         }
     }
+}
+
+private struct RetryRequest: Identifiable {
+    let capture: Capture
+    var failure: String?
+    var id: String { capture.id }
 }
 
 private struct Notice {

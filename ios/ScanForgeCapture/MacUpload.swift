@@ -58,6 +58,44 @@ enum MacUpload {
         let state: String
         let stage: String?
         let progress: Double?
+        /// Why it failed, e.g. "Reconstruction failed: … error 6."
+        let error: String?
+    }
+
+    /// Settings for building photos on the Mac (web/lib/uploads.js).
+    enum Detail: String, CaseIterable, Identifiable {
+        case preview, reduced, medium, full, raw
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .preview: "Preview"
+            case .reduced: "Reduced"
+            case .medium: "Medium"
+            case .full: "Full"
+            case .raw: "Raw"
+            }
+        }
+        var explanation: String {
+            switch self {
+            case .preview: "Fastest, rough shape. Good for checking a capture."
+            case .reduced: "Like an iPhone build, made on the Mac."
+            case .medium: "The default: good detail, small web file."
+            case .full: "Sharper shape and textures, slower and bigger."
+            case .raw: "Everything Apple can make. Very large; for editing."
+            }
+        }
+    }
+
+    /// Run a photo upload's Mac build again with other settings.
+    static func retry(_ capture: Capture, detail: Detail, hardProduct: Bool) async throws {
+        guard let base = baseURL() else { throw Failure(errorDescription: "Set the Mac's address first (⋯ → Mac address).") }
+        var request = URLRequest(url: base.appendingPathComponent("api/uploads/\(capture.id)/retry"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["detail": detail.rawValue, "sensitivity": hardProduct ? "high" : "normal"])
+        request.timeoutInterval = 15
+        let (data, response) = try await send(request, to: base)
+        try check(response, data)
     }
 
     static func status(of id: String) async throws -> RemoteStatus? {

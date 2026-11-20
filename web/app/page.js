@@ -5,6 +5,7 @@ import QRCode from 'qrcode';
 import { lanAddress, listScans, localHost } from '../lib/scans.js';
 import { listUploads, logTail } from '../lib/uploads.js';
 import AutoRefresh from './AutoRefresh.js';
+import RetryUpload from './RetryUpload.js';
 import QcBadge from './QcBadge.js';
 import { DeleteScanButton } from './ScanActions.js';
 
@@ -69,7 +70,8 @@ export default async function Home() {
                   <div className="upload-main">
                     {ready ? <Link href={`/scan/output/${encodeURIComponent(u.id)}`}><strong>{u.name ?? u.id}</strong></Link> : <strong>{u.name ?? u.id}</strong>}
                     <span className="muted small">
-                      {[u.kind === 'photos' ? 'photos, building on Mac' : 'phone model', u.device, u.photos && `${u.photos} photos`,
+                      {[u.kind === 'photos' ? `photos, ${u.options?.detail ?? 'medium'} detail${u.options?.sensitivity === 'high' ? ', hard product' : ''}` : 'phone model',
+                        u.attempts > 1 && `attempt ${u.attempts}`, u.device, u.photos && `${u.photos} photos`,
                         u.kind !== 'photos' && u.onDeviceSeconds && `built on phone in ${u.onDeviceSeconds}s`,
                         formatBytes(u.bytes), `received ${formatDate(u.receivedAt)}`].filter(Boolean).join(' · ')}
                     </span>
@@ -80,7 +82,14 @@ export default async function Home() {
                         <em>{u.stage} · {Math.round((u.progress ?? 0) * 100)}%</em>
                       </div>
                     )}
-                    {failedLogs[u.id] && <pre className="log">{failedLogs[u.id]}</pre>}
+                    {u.state === 'failed' && u.error && <span className="error small">{u.error}</span>}
+                    {(u.state === 'failed' || u.state === 'qc-failed') && <RetryUpload id={u.id} kind={u.kind} options={u.options} />}
+                    {failedLogs[u.id] && (
+                      <details>
+                        <summary className="muted small">Log</summary>
+                        <pre className="log">{failedLogs[u.id]}</pre>
+                      </details>
+                    )}
                   </div>
                   <span className={`badge ${state.className}`}>{state.label}</span>
                 </li>
