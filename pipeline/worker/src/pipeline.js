@@ -50,10 +50,17 @@ export async function processScan({
     const prepared = await prepareImages({ imagesDir, videos, workDir: scratch, log });
     video = prepared.video;
     log(`Reconstructing (detail: ${detail})`);
-    capture = await reconstruct(prepared.imagesDir, usdz, {
+    // Apple's session won't overwrite an existing file (invalidOutput), and a re-run (a retry, or
+    // photos sent after the phone's model) must not lose the old model if it fails. So build into
+    // scratch and replace model.usdz only on success.
+    const freshUsdz = path.join(scratch, 'model.usdz');
+    await fs.rm(freshUsdz, { force: true });
+    capture = await reconstruct(prepared.imagesDir, freshUsdz, {
       detail, ordering: ordering ?? prepared.ordering, sensitivity,
       onProgress: (pct) => { if (pct % 10 === 0) log(`  reconstruction ${pct}%`); },
     });
+    await fs.rename(freshUsdz, usdz);
+    capture.output = usdz;
     log(`  done in ${capture.seconds}s, ${capture.invalidSamples + capture.skippedSamples}/${capture.images} images rejected`);
   } else {
     log(`Using device-built model ${deviceModel}`);
