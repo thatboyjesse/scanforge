@@ -15,6 +15,10 @@ struct CaptureView: View {
     @State private var session: ObjectCaptureSession?
     @State private var capture: Capture?
     @State private var passes = 1
+    /// Which loop the user is on, and which they've done. Apple's ring only tracks going around at
+    /// whatever height the phone is held, so the app has to ask for the top and the underside.
+    @State private var pass = PassKind.around
+    @State private var donePasses: [PassKind] = []
     @State private var closeUps = 0
     @State private var errorMessage: String?
 
@@ -84,8 +88,7 @@ struct CaptureView: View {
                       "Use soft, even light: no direct sun or hard shadows. A smooth surface works better than wrinkled cloth, which can end up in the model.")
         case .detecting: ("Adjust the box so it just fits the product.", nil)
         case .capturing where session.userCompletedScanPass: nil
-        case .capturing: ("Walk slowly around the product until the ring fills.",
-                          "Move in close to logos, labels and stitching and tap Close-up for sharper detail.")
+        case .capturing: (pass.instruction, pass.detail)
         default: nil
         }
         if let (title, detail) = text {
@@ -138,18 +141,18 @@ struct CaptureView: View {
             }
         case .capturing where session.userCompletedScanPass:
             // The ring is full at this point, so this panel can sit over it.
+            let next = PassKind.recommended(after: donePasses + [pass])
             VStack(spacing: 12) {
                 Text("Pass \(passes) done.").font(.headline)
-                Button("Flip the product and scan the underside") {
-                    passes += 1
-                    session.beginNewScanPassAfterFlip()
+                if let next {
+                    Text("Next: \(next.suggestion)").font(.callout).multilineTextAlignment(.center)
+                } else {
+                    Text("Top, sides and underside are covered. Finish, or add a low pass for more detail.")
+                        .font(.callout).multilineTextAlignment(.center)
                 }
-                .buttonStyle(.borderedProminent)
-                Button("Scan again from a lower angle") {
-                    passes += 1
-                    session.beginNewScanPass()
-                }
-                .buttonStyle(.bordered)
+                passButton(.above, next: next, session: session)
+                passButton(.flipped, next: next, session: session)
+                passButton(.below, next: next, session: session)
                 Button("Finish") {
                     Diagnostics.shared.log("capture.finishTapped", ["shots": "\(session.numberOfShotsTaken)", "passes": "\(passes)"])
                     session.finish()
@@ -165,6 +168,23 @@ struct CaptureView: View {
             }
         default:
             EmptyView()
+        }
+    }
+
+    /// Start another loop; the recommended one is the prominent button.
+    @ViewBuilder
+    private func passButton(_ kind: PassKind, next: PassKind?, session: ObjectCaptureSession) -> some View {
+        let button = Button(kind.buttonTitle, systemImage: kind.systemImage) {
+            donePasses.append(pass)
+            pass = kind
+            passes += 1
+            Diagnostics.shared.log("capture.newPass", ["pass": "\(passes)", "kind": kind.rawValue])
+            if kind == .flipped { session.beginNewScanPassAfterFlip() } else { session.beginNewScanPass() }
+        }
+        if kind == next {
+            button.buttonStyle(.borderedProminent)
+        } else {
+            button.buttonStyle(.bordered)
         }
     }
 
@@ -269,6 +289,61 @@ struct CaptureView: View {
             try store.save(metadata, for: capture)
         } catch {
             Diagnostics.shared.error("capture.saveMetadataFailed", error, ["id": capture.id])
+        }
+    }
+}
+
+/// The loops of a capture, in the order the app suggests them: around at product height, from above
+/// (the top), flipped (the underside); a low loop adds detail near the base.
+enum PassKind: String {
+    case around, above, flipped, below
+
+    static func recommended(after done: [PassKind]) -> PassKind? {
+        [.above, .flipped].first { !done.contains($0) }
+    }
+
+    var instruction: String {
+        switch self {
+        case .around: "Walk slowly around the product at its height until the ring fills."
+        case .above: "Now from above: raise the phone, tilt it down at the top and walk around again."
+        case .flipped: "Underside: walk around the flipped product until the ring fills."
+        case .below: "Low pass: hold the phone just above the surface and walk around."
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .around: "Move in close to logos, labels and stitching and tap Close-up for sharper detail."
+        case .above: "Keep the whole top in view, about 45° down. Tap Close-up over any details on top."
+        case .flipped: "Turn it over gently and keep it in the same spot. Skip this if it can't be flipped."
+        case .below: "Good for shoes and anything with detail near the bottom edge."
+        }
+    }
+
+    var suggestion: String {
+        switch self {
+        case .above: "scan the top from above."
+        case .flipped: "flip it to scan the underside."
+        case .below: "a low pass near the surface."
+        case .around: "walk around again."
+        }
+    }
+
+    var buttonTitle: String {
+        switch self {
+        case .above: "Scan the top (from above)"
+        case .flipped: "Flip and scan the underside"
+        case .below: "Scan from a lower angle"
+        case .around: "Walk around again"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .above: "arrow.down.to.line"
+        case .flipped: "arrow.triangle.2.circlepath"
+        case .below: "arrow.up.to.line"
+        case .around: "arrow.clockwise"
         }
     }
 }
