@@ -41,6 +41,10 @@ video/photos ─► pipeline/worker/src/video.js (frames + blur filter)
   app's model cards use it; the app syncs bench-made thumbnails on launch and pull-to-refresh.
   Gotcha: the dev server often keeps stale copies of `web/lib/*.js` after edits; restart `npm run dev`.
 - `supabase/migrations/`: orgs, members, `scan_jobs` (+ guard trigger, RLS), storage buckets, `view_events` analytics.
+- `cleanup.py` `remove_skirt` (on by default, `--keep-skirt` to skip): cuts the fringe of cloth/paper/floor that object
+  masking leaves stuck around the base (seen with wrinkled cloth in hard window light). Footprint = largest connected
+  piece above a bottom band (10% of height, 1-2 cm); bottom-band and loose faces outside it go. Tuned on shoes,
+  controller and a headset stand (its 2.5 cm foot is kept). Phone USDZs aren't cleaned; only Mac outputs are.
 - `pipeline/worker/src/cli.js`: local studio use (`npm run process -- --video x.mov --sku X`, or an iOS app capture zip).
 - `ios/ScanForgeCapture`: SwiftUI capture app (iOS 17+, LiDAR). Guided `ObjectCaptureSession` capture saved with depth +
   gravity, `capture.json` device report for routing.js, optional on-phone reconstruction, zip + share for AirDrop.

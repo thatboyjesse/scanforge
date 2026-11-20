@@ -80,7 +80,8 @@ struct CaptureView: View {
     @ViewBuilder
     private func instructions(_ session: ObjectCaptureSession) -> some View {
         let text: (String, String?)? = switch session.state {
-        case .ready: ("Point at the product on a plain surface.", nil)
+        case .ready: ("Point at the product on a plain surface.",
+                      "Use soft, even light: no direct sun or hard shadows. A smooth surface works better than wrinkled cloth, which can end up in the model.")
         case .detecting: ("Adjust the box so it just fits the product.", nil)
         case .capturing where session.userCompletedScanPass: nil
         case .capturing: ("Walk slowly around the product until the ring fills.",

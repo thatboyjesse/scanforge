@@ -29,6 +29,8 @@ def parse_args():
     p.add_argument("--target-tris", type=int, default=100_000)
     p.add_argument("--island-ratio", type=float, default=0.02,
                    help="drop disconnected pieces smaller than this fraction of the largest piece")
+    p.add_argument("--keep-skirt", action="store_true",
+                   help="don't cut the fringe of cloth/paper/floor stuck around the base (on by default)")
     p.add_argument("--remove-base", action="store_true",
                    help="cut away a floor/turntable the product was scanned on (experimental: can cut into "
                         "the product when the floor wraps around it, so check the result)")
@@ -119,6 +121,95 @@ def remove_debris(obj, island_ratio):
     bm.free()
     obj.data.update()
     return removed
+
+
+def remove_skirt(obj, band_ratio=0.10, min_band=0.010, max_band=0.020, cell=0.004, grow=1,
+                 max_removed=0.35, min_height=0.03):
+    """Cut the fringe of the surface the product stood on (crinkled cloth, paper, floor) that object
+    masking left stuck around its base: common when hard side light puts detail in the wrinkles.
+
+    The product is the largest connected piece of the mesh above a thin bottom band. Its footprint
+    seen from above (grown a little, enclosed gaps filled) is kept; bottom-band faces outside it,
+    and loose pieces outside it, are deleted. Wide bases taller than the band (a stand's foot) count
+    as product. Skips flat items and backs out if it would remove more than `max_removed` of the
+    mesh. Returns the number of faces removed.
+
+    The band is 7% of the height, 1-1.5 cm: a product pressed into soft cloth sits lower than the
+    cloth around it (a Dunks scan had the fringe 3-10 mm above the sole), while a headset stand's
+    2.5 cm foot stays above the band and is kept.
+    """
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+    bm.faces.ensure_lookup_table()
+
+    def done(removed):
+        bm.normal_update()
+        bm.to_mesh(obj.data)
+        bm.free()
+        obj.data.update()
+        return removed
+
+    zs = [v.co.z for v in bm.verts]
+    if not zs:
+        return done(0)
+    z_min = min(zs)
+    height = max(zs) - z_min
+    if height < min_height:
+        return done(0)
+    top = z_min + min(max(height * band_ratio, min_band), max_band)
+
+    # Largest connected piece made only of faces entirely above the band.
+    above = {f for f in bm.faces if min(v.co.z for v in f.verts) > top}
+    best, seen = [], set()
+    for start in above:
+        if start in seen:
+            continue
+        piece, stack = [], [start]
+        seen.add(start)
+        while stack:
+            f = stack.pop()
+            piece.append(f)
+            for e in f.edges:
+                for g in e.link_faces:
+                    if g in above and g not in seen:
+                        seen.add(g)
+                        stack.append(g)
+        if len(piece) > len(best):
+            best = piece
+    if not best:
+        return done(0)
+    product = set(best)
+
+    def key(co):
+        return (int(math.floor(co.x / cell)), int(math.floor(co.y / cell)))
+
+    occupied = {key(v.co) for f in best for v in f.verts}
+    footprint = {(i + dx, j + dy) for (i, j) in occupied
+                 for dx in range(-grow, grow + 1) for dy in range(-grow, grow + 1)}
+    # Fill enclosed gaps (the inside of a shoe, under a lid): anything the outside can't reach.
+    xs = [i for i, _ in footprint]
+    ys = [j for _, j in footprint]
+    x0, x1, y0, y1 = min(xs) - 1, max(xs) + 1, min(ys) - 1, max(ys) + 1
+    outside, stack = {(x0, y0)}, [(x0, y0)]
+    while stack:
+        i, j = stack.pop()
+        for n in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)):
+            if x0 <= n[0] <= x1 and y0 <= n[1] <= y1 and n not in footprint and n not in outside:
+                outside.add(n)
+                stack.append(n)
+
+    def outside_footprint(face):
+        c = key(face.calc_center_median())
+        return c in outside or not (x0 <= c[0] <= x1 and y0 <= c[1] <= y1)
+
+    doomed = [f for f in bm.faces if f not in product and outside_footprint(f)]
+    if not doomed or len(doomed) > max_removed * len(bm.faces):
+        return done(0)
+    bmesh.ops.delete(bm, geom=doomed, context="FACES")
+    loose = [v for v in bm.verts if not v.link_faces]
+    bmesh.ops.delete(bm, geom=loose, context="VERTS")
+    return done(len(doomed))
 
 
 def find_support_cut(faces, bins=100, jump=3.0, min_kept=0.2):
@@ -310,6 +401,7 @@ def main():
     obj = join_meshes(import_model(args.input))
     tris_in = triangle_count(obj)
     support_cut = remove_support(obj) if args.remove_base else None
+    skirt_removed = 0 if args.keep_skirt else remove_skirt(obj)
     islands_removed = remove_debris(obj, args.island_ratio)
     decimate(obj, args.target_tris)
     scale_factor = rescale(obj, args.size) if args.size else None
@@ -323,6 +415,8 @@ def main():
         "trianglesIn": tris_in,
         "trianglesOut": triangle_count(obj),
         "islandsRemoved": islands_removed,
+        # Faces of cloth/paper/floor fringe cut from around the base (remove_skirt).
+        "skirtFacesRemoved": skirt_removed,
         # Height of floor/turntable cut from under the product (metres), or null if none found.
         "supportRemovedMeters": None if support_cut is None else round(support_cut, 4),
         # Factor applied to match --size (e.g. 0.29 = reconstruction was 3.4x too big), or null.
