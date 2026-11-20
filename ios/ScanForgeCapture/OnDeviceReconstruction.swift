@@ -8,8 +8,13 @@ enum OnDeviceReconstruction {
         let errorDescription: String?
     }
 
-    static func build(_ capture: Capture, progress: @escaping @MainActor (Double) -> Void) async throws {
-        let configuration = PhotogrammetrySession.Configuration(checkpointDirectory: capture.checkpointDir)
+    static func build(
+        _ capture: Capture, settings: BuildSettings = .standard, progress: @escaping @MainActor (Double) -> Void
+    ) async throws {
+        var configuration = PhotogrammetrySession.Configuration(checkpointDirectory: capture.checkpointDir)
+        configuration.featureSensitivity = settings.hardProduct ? .high : .normal
+        configuration.sampleOrdering = settings.photosInOrder ? .sequential : .unordered
+        configuration.isObjectMaskingEnabled = settings.removeBackground
         let session = try PhotogrammetrySession(input: capture.imagesDir, configuration: configuration)
         try session.process(requests: [.modelFile(url: capture.modelURL)])
 
@@ -32,6 +37,11 @@ enum OnDeviceReconstruction {
 
         guard FileManager.default.fileExists(atPath: capture.modelURL.path) else {
             throw Failure(errorDescription: "Reconstruction finished without a model.")
+        }
+
+        if settings.sharpness > 0 {
+            let url = capture.modelURL, amount = settings.sharpness
+            _ = try await Task.detached(priority: .userInitiated) { try TextureSharpener.sharpen(usdz: url, amount: amount) }.value
         }
     }
 }

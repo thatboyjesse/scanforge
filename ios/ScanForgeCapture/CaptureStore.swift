@@ -59,6 +59,8 @@ struct CaptureMetadata: Codable {
     var name: String?
     /// Web viewer lighting chosen in the app; nil means the viewer's default (Studio).
     var lighting: Lighting?
+    /// Every iPhone build attempt with its settings and rating, to find the best settings.
+    var builds: [BuildRecord]?
 
     static var appVersion: String {
         let info = Bundle.main.infoDictionary
@@ -129,6 +131,31 @@ final class CaptureStore {
         metadata.name = trimmed.isEmpty ? nil : trimmed
         try save(metadata, for: capture)
         Diagnostics.shared.log("rename", ["id": capture.id, "name": trimmed])
+        reload()
+    }
+
+    /// capture.json, or a minimal one for captures cut short before it was written.
+    func metadataOrNew(for capture: Capture) -> CaptureMetadata {
+        metadata(for: capture) ?? CaptureMetadata(
+            createdAt: Date(), app: CaptureMetadata.appVersion, device: .current(),
+            shots: capture.imageCount, passes: 1, onDevice: nil, interrupted: true)
+    }
+
+    /// Add a build attempt to the capture's history.
+    func record(_ build: BuildRecord, for capture: Capture) {
+        var metadata = metadataOrNew(for: capture)
+        metadata.builds = (metadata.builds ?? []) + [build]
+        try? save(metadata, for: capture)
+    }
+
+    /// Rate the capture's latest build (+1 good, -1 bad, nil clears).
+    func rateLatestBuild(of capture: Capture, _ rating: Int?) {
+        var metadata = metadataOrNew(for: capture)
+        guard var builds = metadata.builds, !builds.isEmpty else { return }
+        builds[builds.count - 1].rating = rating
+        metadata.builds = builds
+        try? save(metadata, for: capture)
+        Diagnostics.shared.log("rateBuild", ["id": capture.id, "rating": "\(rating ?? 0)"])
         reload()
     }
 

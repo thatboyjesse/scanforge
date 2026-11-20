@@ -19,6 +19,8 @@ struct CaptureListView: View {
     @State private var renaming: Capture?
     @State private var lightingFor: Capture?
     @State private var retrying: RetryRequest?
+    @State private var buildSettingsFor: Capture?
+    @State private var showingHistory = false
     @State private var newName = ""
 
     private var models: [Capture] { store.captures.filter(\.hasModel) }
@@ -52,6 +54,7 @@ struct CaptureListView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
                         Button("Mac address…", systemImage: "desktopcomputer") { showingMacSettings = true }
+                        Button("Build history", systemImage: "list.bullet.rectangle") { showingHistory = true }
                         Button("Share diagnostics", systemImage: "stethoscope") { shareDiagnostics() }
                     } label: {
                         Image(systemName: "ellipsis.circle")
@@ -90,6 +93,13 @@ struct CaptureListView: View {
                 Button("Cancel", role: .cancel) {}
             } message: { capture in
                 Text("Shown in the app and as the product name on the web viewer. Captured \(capture.title).")
+            }
+            .sheet(item: $buildSettingsFor) { capture in
+                BuildSettingsView(capture: capture) { settings in runBuild(capture, settings: settings) }
+                    .environment(store)
+            }
+            .sheet(isPresented: $showingHistory) {
+                BuildHistoryView().environment(store)
             }
             .sheet(item: $retrying) { request in
                 RetryOnMacView(capture: request.capture, failure: request.failure) { detail, hard in
@@ -200,6 +210,19 @@ struct CaptureListView: View {
         Button("View in 3D / AR", systemImage: "arkit") { previewURL = capture.modelURL }
         Button("Rename", systemImage: "pencil") { startRename(capture) }
         Button("Lighting…", systemImage: "sun.max") { lightingFor = capture }
+        Button("Build again…", systemImage: "arrow.triangle.2.circlepath") { build(capture) }
+            .disabled(building[capture.id] != nil || capture.imageCount == 0)
+        if store.metadata(for: capture)?.builds?.last?.result == "completed" {
+            let rating = store.metadata(for: capture)?.builds?.last?.rating
+            Menu("Rate this build", systemImage: "hand.thumbsup") {
+                Button("Good", systemImage: rating == 1 ? "hand.thumbsup.fill" : "hand.thumbsup") {
+                    store.rateLatestBuild(of: capture, rating == 1 ? nil : 1)
+                }
+                Button("Bad", systemImage: rating == -1 ? "hand.thumbsdown.fill" : "hand.thumbsdown") {
+                    store.rateLatestBuild(of: capture, rating == -1 ? nil : -1)
+                }
+            }
+        }
         Menu("Download", systemImage: "arrow.down.circle") {
             ForEach(MacUpload.DownloadFormat.allCases) { format in
                 Button(format.title, systemImage: format.systemImage) { download(capture, format) }
@@ -465,29 +488,58 @@ struct CaptureListView: View {
         }
     }
 
+    /// Build asks for settings first (BuildSettingsView), then runs.
     private func build(_ capture: Capture) {
         guard building[capture.id] == nil else { return }
+        buildSettingsFor = capture
+    }
+
+    private func runBuild(_ capture: Capture, settings: BuildSettings) {
+        guard building[capture.id] == nil else { return }
         building[capture.id] = 0
+        BuildPresets.lastUsed = settings
         let started = Date()
-        Diagnostics.shared.begin("build", ["id": capture.id, "photos": "\(capture.imageCount)"])
+        let preset = BuildPresets.name(for: settings)
+        let thermal = DeviceReport.thermalStateName(ProcessInfo.processInfo.thermalState)
+        Diagnostics.shared.begin("build", [
+            "id": capture.id, "photos": "\(capture.imageCount)", "settings": settings.summary, "preset": preset ?? "custom",
+        ])
         Task {
+            var record = BuildRecord(
+                date: started, settings: settings, preset: preset, result: "completed",
+                seconds: 0, bytes: nil, photos: capture.imageCount, thermal: thermal)
+            // Building again: set the current model aside (the session won't overwrite it) and put it
+            // back if the new build fails.
+            let previous = capture.folder.appendingPathComponent("model.previous.usdz")
+            try? FileManager.default.removeItem(at: previous)
+            if capture.hasModel { try? FileManager.default.moveItem(at: capture.modelURL, to: previous) }
             do {
-                try await OnDeviceReconstruction.build(capture) { building[capture.id] = $0 }
+                try await OnDeviceReconstruction.build(capture, settings: settings) { building[capture.id] = $0 }
+                try? FileManager.default.removeItem(at: previous)
                 try? FileManager.default.removeItem(at: capture.thumbnailURL) // was a shot of the previous model
+                record.seconds = Int(Date().timeIntervalSince(started))
+                record.bytes = capture.modelBytes
                 Diagnostics.shared.end("build", [
                     "result": "completed", "id": capture.id,
-                    "seconds": "\(Int(Date().timeIntervalSince(started)))", "bytes": "\(capture.modelBytes)",
+                    "seconds": "\(record.seconds)", "bytes": "\(capture.modelBytes)",
                 ])
-                if var metadata = store.metadata(for: capture) {
-                    metadata.onDevice = .init(seconds: Int(Date().timeIntervalSince(started)), bytes: capture.modelBytes)
-                    try? store.save(metadata, for: capture)
-                }
-                store.reload()
+                var metadata = store.metadataOrNew(for: capture)
+                metadata.onDevice = .init(seconds: record.seconds, bytes: capture.modelBytes)
+                try? store.save(metadata, for: capture)
             } catch {
+                if FileManager.default.fileExists(atPath: previous.path) {
+                    try? FileManager.default.removeItem(at: capture.modelURL)
+                    try? FileManager.default.moveItem(at: previous, to: capture.modelURL)
+                }
+                record.result = "failed"
+                record.seconds = Int(Date().timeIntervalSince(started))
+                record.error = error.localizedDescription
                 Diagnostics.shared.error("build.failed", error, ["id": capture.id, "progress": "\(building[capture.id] ?? 0)"])
                 Diagnostics.shared.end("build", ["result": "failed"], level: .error)
                 errorMessage = error.localizedDescription
             }
+            store.record(record, for: capture)
+            store.reload()
             building[capture.id] = nil
         }
     }

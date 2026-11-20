@@ -9,6 +9,15 @@ import RetryUpload from './RetryUpload.js';
 import QcBadge from './QcBadge.js';
 import { DeleteScanButton } from './ScanActions.js';
 
+/** The app's BuildSettings, as on its Build history screen. */
+function phoneBuildSummary({ settings: s = {}, preset, rating }) {
+  const parts = [s.sharpness ? `sharpness ${Math.round(s.sharpness * 100)}%` : 'no sharpening'];
+  if (s.hardProduct) parts.push('hard product');
+  if (s.photosInOrder) parts.push('photos in order');
+  if (s.removeBackground === false) parts.push('background kept');
+  return `${preset ?? 'custom'}: ${parts.join(', ')}${rating ? (rating > 0 ? ' 👍' : ' 👎') : ''}`;
+}
+
 const UPLOAD_STATES = {
   processing: { label: 'Processing…', className: 'none' },
   done: { label: 'Ready', className: 'pass' },
@@ -73,6 +82,7 @@ export default async function Home() {
                       {[u.kind === 'photos' ? `photos, ${u.options?.detail ?? 'medium'} detail${u.options?.sensitivity === 'high' ? ', hard product' : ''}` : 'phone model',
                         u.attempts > 1 && `attempt ${u.attempts}`, u.device, u.photos && `${u.photos} photos`,
                         u.kind !== 'photos' && u.onDeviceSeconds && `built on phone in ${u.onDeviceSeconds}s`,
+                        u.phoneBuild && phoneBuildSummary(u.phoneBuild),
                         formatBytes(u.bytes), `received ${formatDate(u.receivedAt)}`].filter(Boolean).join(' · ')}
                     </span>
                     {u.state === 'processing' && (

@@ -113,6 +113,8 @@ export async function receiveUpload(id, kind, request) {
     device: capture?.device?.model ?? null,
     photos: capture?.shots ?? null,
     onDeviceSeconds: capture?.onDevice?.seconds ?? null,
+    // Settings of the phone build being sent (BuildSettings in the app), to compare builds.
+    phoneBuild: kind === 'model' ? capture?.builds?.findLast?.((b) => b.result === 'completed') ?? null : null,
   };
   await writeStatus(id, status);
   startPipeline(id, input, status);

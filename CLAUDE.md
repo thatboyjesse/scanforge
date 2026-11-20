@@ -48,8 +48,13 @@ video/photos ─► pipeline/worker/src/video.js (frames + blur filter)
   Builds with `xcodebuild -project ios/ScanForgeCapture.xcodeproj -scheme ScanForgeCapture -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`;
   running it needs a LiDAR device and a signing team chosen in Xcode.
   iPhone builds are capped at Apple's `.reduced` detail (2048 texture, ~25k triangles; no custom detail on iOS).
-  Capture adds Close-up shots (`requestImageCapture`) and over-capture (extra photos for Mac builds). Automatic
-  texture sharpening after phone builds was tried and reverted at the user's request.
+  Capture adds Close-up shots (`requestImageCapture`) and over-capture (extra photos for Mac builds).
+  Build settings (`BuildSettings.swift`, chosen in `BuildSettingsView` before each phone build): sharpness 0-100%
+  (`TextureSharpener`, off by default: automatic sharpening was reverted at the user's request), hard product
+  (featureSensitivity .high), photos in order (.sequential), remove background (object masking); built-in and saved
+  presets. Every build is recorded in capture.json `builds` (settings, time, size, thermal, rating) and listed in
+  Build history with per-settings totals and CSV export, to find the best settings. Failed Mac photo builds can be
+  retried at another detail level or in hard-product mode (`POST /api/uploads/<id>/retry`, bench and app).
   App icon: `ios/AppIcon/make-icons.mjs` renders light/dark/tinted PNGs into `Assets.xcassets/AppIcon.appiconset`.
   Crash/error tracking (`Diagnostics.swift`, no third-party service): `Documents/Diagnostics/` holds `app.log` (JSON lines),
   `activity.json` (left behind if the app dies mid-capture/build) and MetricKit crash reports. Users share it from the ⋯ menu,
