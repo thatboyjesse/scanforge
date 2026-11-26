@@ -205,3 +205,11 @@ video { width: 100%; border-radius: 10px; background: #fff; }
 .downloads li { display: grid; gap: 3px; }
 .btn.download { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .btn.download .small { opacity: 0.75; }
+
+.retry { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.retry select {
+  font: inherit; font-size: 13px; color: var(--text); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px;
+}
+.retry input { accent-color: var(--accent); }
+.uploads details summary { cursor: pointer; margin-top: 4px; }

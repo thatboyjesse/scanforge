@@ -2,26 +2,28 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import Foundation
 
-/// iPhone builds only support Apple's `.reduced` detail: a 2048 colour texture that comes out soft,
-/// because it blends many photos. This rewrites model.usdz with a gentle unsharp mask on the colour
-/// texture only (normal, AO and roughness maps are data, not pictures, so they're left alone).
-/// Plain Foundation + Core Image so it can be tested on the Mac.
+/// Optional sharpening after an iPhone build (the Sharpness setting in BuildSettingsView; off by
+/// default). iPhone builds only support Apple's `.reduced` detail, whose 2048 colour texture can be
+/// soft. Rewrites model.usdz with an unsharp mask on the colour texture only (normal, AO and roughness
+/// maps are data, not pictures). Plain Foundation + Core Image so it can be tested on the Mac.
 enum TextureSharpener {
     struct Failure: LocalizedError {
         let errorDescription: String?
     }
 
-    /// Unsharp mask tuned on a real phone build: crisper edges, no halos at normal viewing size.
+    /// Unsharp mask radius tuned on a real phone build; `amount` (0...1) scales the intensity, where
+    /// 0.5 is the mild setting that looked crisp without halos.
     static let radius: Double = 1.5
-    static let intensity: Double = 0.6
+    static func intensity(for amount: Double) -> Double { amount * 1.2 }
 
     /// Sharpen the colour texture(s) in a USDZ, replacing the file. Returns how many were sharpened.
     @discardableResult
-    static func sharpen(usdz url: URL) throws -> Int {
+    static func sharpen(usdz url: URL, amount: Double) throws -> Int {
+        guard amount > 0 else { return 0 }
         var entries = try USDZArchive.read(url)
         var count = 0
         for index in entries.indices where isColorTexture(entries[index].name) {
-            entries[index].data = try sharpenPNG(entries[index].data)
+            entries[index].data = try sharpenPNG(entries[index].data, intensity: intensity(for: amount))
             count += 1
         }
         guard count > 0 else { return 0 }
@@ -37,7 +39,7 @@ enum TextureSharpener {
         return (file.hasSuffix(".png") || file.hasSuffix(".jpg") || file.hasSuffix(".jpeg")) && file.contains("_tex")
     }
 
-    static func sharpenPNG(_ data: Data) throws -> Data {
+    static func sharpenPNG(_ data: Data, intensity: Double) throws -> Data {
         guard let image = CIImage(data: data, options: [.applyOrientationProperty: false]) else {
             throw Failure(errorDescription: "Couldn't read the model's texture.")
         }

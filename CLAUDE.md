@@ -41,16 +41,24 @@ video/photos ─► pipeline/worker/src/video.js (frames + blur filter)
   app's model cards use it; the app syncs bench-made thumbnails on launch and pull-to-refresh.
   Gotcha: the dev server often keeps stale copies of `web/lib/*.js` after edits; restart `npm run dev`.
 - `supabase/migrations/`: orgs, members, `scan_jobs` (+ guard trigger, RLS), storage buckets, `view_events` analytics.
+- `cleanup.py` `remove_skirt` (on by default, `--keep-skirt` to skip): cuts the fringe of cloth/paper/floor that object
+  masking leaves stuck around the base (seen with wrinkled cloth in hard window light). Footprint = largest connected
+  piece above a bottom band (10% of height, 1-2 cm); bottom-band and loose faces outside it go. Tuned on shoes,
+  controller and a headset stand (its 2.5 cm foot is kept). Phone USDZs aren't cleaned; only Mac outputs are.
 - `pipeline/worker/src/cli.js`: local studio use (`npm run process -- --video x.mov --sku X`, or an iOS app capture zip).
 - `ios/ScanForgeCapture`: SwiftUI capture app (iOS 17+, LiDAR). Guided `ObjectCaptureSession` capture saved with depth +
   gravity, `capture.json` device report for routing.js, optional on-phone reconstruction, zip + share for AirDrop.
   The Xcode project uses synchronized folders: new files in `ios/ScanForgeCapture/` are picked up automatically.
   Builds with `xcodebuild -project ios/ScanForgeCapture.xcodeproj -scheme ScanForgeCapture -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`;
   running it needs a LiDAR device and a signing team chosen in Xcode.
-  iPhone builds are capped at Apple's `.reduced` detail (2048 texture, ~25k triangles; no custom detail on iOS), so
-  `TextureSharpener.swift` rewrites model.usdz with an unsharp mask on the colour texture after each build (own USDZ
-  zip writer: stored, 64-byte aligned; passes usdchecker). Capture adds Close-up shots (`requestImageCapture`) and
-  over-capture (extra photos for Mac builds).
+  iPhone builds are capped at Apple's `.reduced` detail (2048 texture, ~25k triangles; no custom detail on iOS).
+  Capture adds Close-up shots (`requestImageCapture`) and over-capture (extra photos for Mac builds).
+  Build settings (`BuildSettings.swift`, chosen in `BuildSettingsView` before each phone build): sharpness 0-100%
+  (`TextureSharpener`, off by default: automatic sharpening was reverted at the user's request), hard product
+  (featureSensitivity .high), photos in order (.sequential), remove background (object masking); built-in and saved
+  presets. Every build is recorded in capture.json `builds` (settings, time, size, thermal, rating) and listed in
+  Build history with per-settings totals and CSV export, to find the best settings. Failed Mac photo builds can be
+  retried at another detail level or in hard-product mode (`POST /api/uploads/<id>/retry`, bench and app).
   App icon: `ios/AppIcon/make-icons.mjs` renders light/dark/tinted PNGs into `Assets.xcassets/AppIcon.appiconset`.
   Crash/error tracking (`Diagnostics.swift`, no third-party service): `Documents/Diagnostics/` holds `app.log` (JSON lines),
   `activity.json` (left behind if the app dies mid-capture/build) and MetricKit crash reports. Users share it from the ⋯ menu,

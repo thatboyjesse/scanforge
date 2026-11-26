@@ -8,8 +8,13 @@ enum OnDeviceReconstruction {
         let errorDescription: String?
     }
 
-    static func build(_ capture: Capture, progress: @escaping @MainActor (Double) -> Void) async throws {
-        let configuration = PhotogrammetrySession.Configuration(checkpointDirectory: capture.checkpointDir)
+    static func build(
+        _ capture: Capture, settings: BuildSettings = .standard, progress: @escaping @MainActor (Double) -> Void
+    ) async throws {
+        var configuration = PhotogrammetrySession.Configuration(checkpointDirectory: capture.checkpointDir)
+        configuration.featureSensitivity = settings.hardProduct ? .high : .normal
+        configuration.sampleOrdering = settings.photosInOrder ? .sequential : .unordered
+        configuration.isObjectMaskingEnabled = settings.removeBackground
         let session = try PhotogrammetrySession(input: capture.imagesDir, configuration: configuration)
         try session.process(requests: [.modelFile(url: capture.modelURL)])
 
@@ -34,8 +39,9 @@ enum OnDeviceReconstruction {
             throw Failure(errorDescription: "Reconstruction finished without a model.")
         }
 
-        // iOS only builds at .reduced detail, whose colour texture is soft; crisp it up (~0.5 s).
-        let url = capture.modelURL
-        _ = try await Task.detached(priority: .userInitiated) { try TextureSharpener.sharpen(usdz: url) }.value
+        if settings.sharpness > 0 {
+            let url = capture.modelURL, amount = settings.sharpness
+            _ = try await Task.detached(priority: .userInitiated) { try TextureSharpener.sharpen(usdz: url, amount: amount) }.value
+        }
     }
 }
