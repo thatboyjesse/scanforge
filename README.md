@@ -1,133 +1,184 @@
-# 3D Scanner: product scan pipeline
+# ScanForge
 
-Turns product photos into web- and AR-ready 3D models for retailers.
+Turn a product into a web- and AR-ready 3D model with an iPhone and a Mac.
+
+A seller scans a product with the **ScanForge Capture** iPhone app (guided, LiDAR, true scale). The phone can build a
+quick model itself, or send the photos to a **studio Mac**, which builds a sharper model and cleans it up. What comes
+out is small enough for mobile data:
+
+- `model.glb`: compressed web model, usually 0.5–2 MB, for the viewer page and Android AR
+- `model.usdz`: for iPhone AR Quick Look
+- `poster.webp` and `spin.mp4`: a product image and a 360° video for WhatsApp/Instagram
+- a **viewer page** where shoppers can rotate the product, see it in their room (AR), share it, or embed it
+
+How the parts fit together, the file formats and the design decisions are in
+**[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 ```
-photos ──► scanforge (Apple Object Capture) ──► model.usdz ─┐
-                                                           ├─► Blender cleanup ─► GLB optimise ─► quality check ─► publish
-iPhone/iPad on-device model.usdz ──────────────────────────┘
+iPhone app ──(photos or phone-built model, over Wi-Fi)──► Mac: Object Capture ► Blender cleanup ► GLB optimise ► QC
+                                                                                                        │
+                                          shoppers ◄── viewer page (model-viewer: 3D, AR, share) ◄──────┘
 ```
 
-**Outputs per product:** `model.glb` (web viewer + Android AR, usually < 3 MB), `model.usdz` (iOS AR Quick Look),
-`poster.webp`, `spin.mp4` (360° video for WhatsApp/Instagram), `report.json`.
-
-## Layout
+## What's in the repo
 
 | Path | What it is |
 |---|---|
-| `pipeline/photogrammetry/` | `scanforge`: Swift CLI wrapping RealityKit `PhotogrammetrySession` (macOS only) |
-| `pipeline/blender/cleanup.py` | Headless Blender: remove debris, decimate, ground & centre, export GLB, render turntable |
-| `pipeline/worker/` | Node: runs the steps, compresses the GLB, runs quality checks, hybrid routing, Supabase queue worker |
-| `supabase/migrations/` | Orgs, members, `scan_jobs` queue, storage buckets, RLS |
+| `ios/ScanForgeCapture/` | iPhone app (SwiftUI): guided capture, build on iPhone, send to Mac, lighting, downloads |
+| `pipeline/photogrammetry/` | `scanforge`: Swift CLI around Apple's `PhotogrammetrySession` (macOS) |
+| `pipeline/blender/cleanup.py` | Headless Blender: cut background fringe and debris, decimate, rescale, ground, export, turntable |
+| `pipeline/worker/` | Node: runs the whole pipeline, compresses the GLB, quality checks, local CLI, queue worker |
+| `web/` | Next.js test bench on the Mac: receives uploads from the app, previews and edits products |
+| `viewer/` | Static viewer page (Google `<model-viewer>`, self-hosted) |
+| `supabase/migrations/` | Database for the hosted version: orgs, scan job queue, storage, analytics (not run yet) |
 
-## Mac setup (once)
+## Requirements
 
-Needs a Mac with Apple Silicon (or Intel + 4 GB AMD GPU), macOS 14+.
+| For | You need |
+|---|---|
+| The Mac pipeline and bench | A Mac with **Apple silicon** (Object Capture needs it), recent macOS, Xcode (Swift toolchain), Node 20+, Blender 4.2+ (tested with 5.3), ffmpeg |
+| The iPhone app | An **iPhone or iPad Pro with LiDAR** (iPhone 12 Pro or newer Pro), iOS 17+, a USB cable, and an Apple ID (a free account works) |
+
+The iPhone and the Mac must be on the **same Wi-Fi network** to send scans.
+
+## Install
+
+### 1. Mac tools
 
 ```bash
-xcode-select --install                      # Swift toolchain
-brew install node ffmpeg                    # Node 20+, ffmpeg for spin videos
-brew install --cask blender                 # Blender 4.x
+xcode-select --install          # or install Xcode from the App Store (needed for the iPhone app)
+brew install node ffmpeg
+brew install --cask blender
+```
 
+The pipeline looks for Blender at `/Applications/Blender.app`. If it's elsewhere, set `BLENDER_BIN` in
+`pipeline/worker/.env`.
+
+### 2. Clone and build
+
+```bash
+git clone https://github.com/thatboyjesse/scanforge.git
+cd scanforge
+
+# Reconstruction CLI
 cd pipeline/photogrammetry && swift build -c release && cd -
-cd pipeline/worker && npm install && cp .env.example .env && cd -
+
+# Pipeline
+cd pipeline/worker && npm install && cp .env.example .env && npm test && cd -
+
+# Test bench
+cd web && npm install && cd -
 ```
 
-Smoke test the reconstruction tool alone:
+`npm test` should report all tests passing. If `swift build` fails with a package cache error, run
+`swift build -c release --disable-dependency-cache`.
+
+### 3. iPhone app
+
+1. Plug the iPhone into the Mac and unlock it. Tap **Trust** if it asks.
+2. Open `ios/ScanForgeCapture.xcodeproj` in Xcode.
+3. Select the **ScanForgeCapture** target, go to **Signing & Capabilities**, and set:
+   - **Team**: your Apple ID (Xcode → Settings → Accounts to add one; a free "Personal Team" works);
+   - **Bundle Identifier**: change it to something unique, such as `com.yourname.scanforge.capture`.
+4. Choose your iPhone as the run destination and press **▶ Run**.
+5. On the iPhone:
+   - turn on **Settings → Privacy & Security → Developer Mode** if asked (the phone restarts);
+   - then **Settings → General → VPN & Device Management → your Apple ID → Trust**.
+
+> With a free Apple ID, the app stops opening after **7 days**. Run it from Xcode again to renew it. A paid Apple
+> Developer account makes it last a year.
+
+From the command line, once a team is set:
 
 ```bash
-pipeline/photogrammetry/.build/release/scanforge ~/scans/mug ~/scans/mug.usdz --detail preview
+cd ios
+xcodebuild -project ScanForgeCapture.xcodeproj -scheme ScanForgeCapture \
+  -destination 'id=<your iPhone UDID>' -allowProvisioningUpdates -allowProvisioningDeviceRegistration build
+xcrun devicectl device install app --device <UDID> <path to the built ScanForgeCapture.app>
 ```
 
-## Process a scan locally (studio)
+`xcrun devicectl list devices` shows the UDID.
+
+## Run
+
+### Start the Mac side
+
+```bash
+cd web && npm run dev
+```
+
+Open **http://localhost:3000**. It's the test bench: every product, uploads from the phone, and the viewer at
+phone, tablet and desktop sizes. Keep it running while you scan; the phone sends to it. If macOS asks whether `node`
+may accept incoming connections, choose **Allow**.
+
+### Connect the iPhone app (once)
+
+In the app, tap **⋯ → Mac address… → Scan QR code on the Mac** and scan the code at the top right of the bench.
+Allow **Local Network** access when iOS asks. It should say **Connected**.
+
+### Scan a product
+
+1. Put the product on a **plain, smooth, matte surface** in **soft, even light** (no direct sun or hard shadows).
+2. In the app, tap **New capture**, fit the box to the product, tap **Start capture**.
+3. Walk slowly around it until the ring fills. Then follow the passes the app suggests: **from above** (the top),
+   then **flip** it for the underside. Tap **Close-up** over logos, labels and stitching.
+4. Then either:
+   - **Build** on the iPhone (about 1–2 minutes, Apple's "reduced" detail), or
+   - **⋯ → Send photos to Mac** for the best quality (built on the Mac in about 3 minutes, 4096 textures).
+5. On the bench, the product appears under **From iPhone**, then in the product list. Open it to check it in the
+   viewer, adjust **Lighting**, rename it, download it (including a copy for Blender), or scan the QR code to try AR
+   on a phone.
+
+If a Mac build fails (black, shiny or plain products), use **Retry on Mac** in the app or on the bench, with
+**Hard product** on.
+
+### Command line (no app)
 
 ```bash
 cd pipeline/worker
-npm run process -- --video ~/scans/mug.mov --sku MUG-001                # video capture (recommended)
-npm run process -- --video top.mov --video bottom.mov --sku MUG-001     # second pass with the product flipped
-npm run process -- ~/scans/mug --sku MUG-001                            # folder of photos (videos inside are picked up too)
-npm run process -- --device-model ~/Downloads/scan.usdz --sku MUG-001   # model built on iPhone
+npm run process -- ~/Downloads/Capture-2026-11-19-164226.zip --sku MUG-001   # capture AirDropped from the app
+npm run process -- ~/scans/mug-photos --sku MUG-001                          # folder of photos
+npm run process -- --video mug.mov --sku MUG-001 --size-cm 12                # phone video (give the real size)
+npm run process -- --device-model scan.usdz --sku MUG-001                    # model built on an iPhone
 ```
 
-Options: `--detail full`, `--frames 90` (frames kept per video, default 70), `--sensitivity high` (low-texture objects).
+Useful options: `--detail preview|reduced|medium|full|raw`, `--sensitivity high` (hard products), `--name "Mug"`,
+`--size-cm 12` (rescale to the real longest side), `--remove-base` (cut a scanned turntable or floor), `--out <dir>`.
+Results go to `output/<SKU>/` (or `pipeline/worker/output/`). Exit code 3 means the model was built but failed a
+quality check; `report.json` says which. The bench lists these too.
 
-Results go to `pipeline/worker/output/<SKU>/`. Exit code 3 means the model was built but failed the quality check.
-The reasons are in `report.json`.
+Video works, but without LiDAR the scale is a guess: always pass `--size-cm`. Turn **HDR Video off**, move slowly
+(about 20–30 s per circle) and do loops at three heights.
 
-### Video capture (fastest)
+### Viewer on its own
 
-The pipeline samples the video, scores every candidate frame for sharpness, keeps the sharpest frame in each time slot
-(70 per video by default), and skips stretches that are all motion blur.
-
-1. **Settings > Camera > Record Video:** choose 4K at 30 fps, and turn **HDR Video off** (HDR frames come out washed out).
-2. Lock focus and exposure: long-press the product in the Camera app until **AE/AF LOCK** shows.
-3. Move **slowly**: about 20–30 seconds per full circle. Do one loop at a low angle, one at eye level, one looking down,
-   all in one continuous video (about 60–90 s).
-4. Keep the whole product in frame, filling about two thirds of it.
-5. If the underside matters, flip the product and record a second, shorter video, then pass both with two `--video` flags.
-6. On a turntable, keep the camera still and spin the product slowly (about 30 s per turn) against a plain background.
-
-### Photo capture
-
-60–150 photos, 3 heights (low, eye level, top-down), turntable steps of about 10–15°, fixed exposure, soft even light,
-plain background. Use `--ordering sequential` for turntable sets.
-
-## Hybrid routing
-
-`pipeline/worker/src/routing.js` decides where each scan is reconstructed:
-
-| Route | When | What happens |
-|---|---|---|
-| `device` | Self-serve tier with a capable device (LiDAR, iOS 17+, cool, charged, has storage) | Phone builds the model and uploads only the USDZ. If it fails QC and photos exist, it is re-queued as `server`. |
-| `hybrid` | Standard tier with a capable device | Phone shows an instant preview; the server builds the final model from the photos. |
-| `server` | Premium tier, Android, older iPhones, studio uploads | Photos are uploaded; a Mac worker builds the model. |
-
-## Queue worker (Supabase)
-
-1. Apply the migration: `supabase db push` (or paste the SQL into the dashboard).
-2. Fill in `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `pipeline/worker/.env`.
-3. On each processing Mac: `npm run worker`. Several Macs can share the queue safely.
-
-Videos (`.mov`, `.mp4`) can go in the `photos/` folder alongside or instead of photos; the worker extracts frames
-automatically. A 60–90 s 4K clip is about 300–600 MB, which is over Supabase's default 50 MB upload limit. Raise the
-limit in the project's Storage settings and use resumable (TUS) uploads from the app.
-
-The capture app or portal creates a `scan_jobs` row, uploads to `captures/<org_id>/<job_id>/photos/` (or `device/model.usdz`),
-sets `photos_uploaded` / `device_model_uploaded`, then sets `status = 'queued'`. The worker publishes deliverables to the
-public `models` bucket and writes their URLs into `outputs`.
-
-## Viewer page (`viewer/`)
-
-A static page built with Google's `<model-viewer>`. It lets people rotate and zoom the product, see its dimensions in cm,
-open AR (WebXR or Scene Viewer on Android, Quick Look on iPhone), share it (native share sheet or WhatsApp), and copy
-an embed code. View analytics go to Supabase.
-
-```
-viewer/?m=<org_id>/<job_id>            loads <modelsBase>/<org_id>/<job_id>/manifest.json (written by the worker)
-viewer/?manifest=demo/manifest.json    a manifest on the same site (local testing)
-...&embed=1                            model + AR button only, for iframes on retailer sites
+```bash
+python3 -m http.server 8080 --directory viewer
+# open http://localhost:8080/?manifest=demo/manifest.json
 ```
 
-- Set `modelsBase`, `supabaseUrl` and `supabaseAnonKey` in `viewer/config.js`.
-- Run it locally with `python -m http.server 8080 --directory viewer`, then open `http://localhost:8080/?manifest=demo/manifest.json`.
-- Rebuild the demo model with `cd pipeline/worker && node scripts/make-demo.js`.
-- Analytics: the `view_events` table and the `model_stats` view (views, unique viewers, interaction rate, AR opens, shares).
-- **Test on real phones before launch.** The GLBs use Meshopt and WebP compression. WebXR (Chrome on ARCore phones) and
-  Quick Look (which uses the USDZ) are fine. Google's Scene Viewer fallback may not read these compressed GLBs, so if AR fails
-  on some Android phones, publish an extra uncompressed `model-ar.glb` for Scene Viewer.
+For a hosted version, set `modelsBase`, `supabaseUrl` and `supabaseAnonKey` in `viewer/config.js`.
 
 ## Tests
 
 ```bash
-cd pipeline/worker && npm test     # routing, quality checks, GLB optimisation (runs on any OS)
+cd pipeline/worker && npm test
 ```
 
-The Swift tool and Blender script need a Mac with Blender installed. They have not been run yet.
+## Troubleshooting
 
-## Next steps
+| Problem | Fix |
+|---|---|
+| The app says it can't reach the Mac | Same Wi-Fi on both; `npm run dev` running in `web/`; Local Network allowed for ScanForge in iOS Settings; rescan the bench's QR |
+| The app won't open ("Untrusted Developer" / "no longer available") | Trust the developer in Settings → General → VPN & Device Management, or reinstall from Xcode (free accounts expire after 7 days) |
+| Floor or cloth stuck to the bottom of the model | Rescan in soft light on a smooth surface. The Mac cleanup cuts most of it; the phone's own model isn't cleaned |
+| Mac build fails with "error 6" | Retry with **Hard product** (black, shiny or plain products) |
+| Bench shows old behaviour after editing `web/lib/` | Restart `npm run dev` |
 
-- [ ] First real scans on the Mac; tune `TARGET_TRIANGLES`, `TEXTURE_SIZE` and the QC limits
-- [ ] Host the viewer (for example on Vercel) and test AR on real Android phones and iPhones
-- [ ] Per-product share previews (Open Graph tags need a server-rendered page; this belongs in the portal)
-- [ ] Retailer portal (Next.js + Supabase) with Paystack billing
-- [ ] iOS capture app: guided `ObjectCaptureSession` capture with LiDAR depth and gravity, on-device reconstruction, background uploads (plan in `CLAUDE.md`)
+## Status
+
+Working end to end on one studio Mac and one iPhone 14 Pro Max: capture, phone builds, Wi-Fi transfer, Mac builds,
+cleanup, the bench and the viewer. **Not yet done or tested:** hosting the viewer publicly, Android AR with the
+compressed GLBs, the Supabase backend and queue worker, and authentication (the bench is for a trusted network
+only). The iPhone's `model.usdz` is Apple's raw output and isn't cleaned like the GLB. See
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for details.
