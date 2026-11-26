@@ -6,6 +6,7 @@ A service for retailers (starting with Abuja, Nigeria) that turns product photos
 through Instagram, WhatsApp and Jumia. So the outputs need to be small GLBs, shareable viewer links and 360° videos.
 
 ## Architecture
+Full description: `docs/ARCHITECTURE.md` (components, data flow, file formats, APIs, decisions). Summary:
 ```
 video/photos ─► pipeline/worker/src/video.js (frames + blur filter)
             ─► pipeline/photogrammetry  (Swift CLI "scanforge", RealityKit PhotogrammetrySession) ─► model.usdz
@@ -52,7 +53,10 @@ video/photos ─► pipeline/worker/src/video.js (frames + blur filter)
   Builds with `xcodebuild -project ios/ScanForgeCapture.xcodeproj -scheme ScanForgeCapture -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`;
   running it needs a LiDAR device and a signing team chosen in Xcode.
   iPhone builds are capped at Apple's `.reduced` detail (2048 texture, ~25k triangles; no custom detail on iOS).
-  Capture adds Close-up shots (`requestImageCapture`) and over-capture (extra photos for Mac builds).
+  Capture adds Close-up shots (`requestImageCapture`) and over-capture (extra photos for Mac builds; a switch in the
+  home screen's ⋯ menu, on by default, set when a capture starts and recorded as `overCapture` in capture.json).
+  Device builds use `-allowProvisioningUpdates -allowProvisioningDeviceRegistration`: the free team's profile expires
+  after 7 days and only renews with device registration allowed.
   Build settings (`BuildSettings.swift`, chosen in `BuildSettingsView` before each phone build): sharpness 0-100%
   (`TextureSharpener`, off by default: automatic sharpening was reverted at the user's request), hard product
   (featureSensitivity .high), photos in order (.sequential), remove background (object masking); built-in and saved
@@ -130,4 +134,6 @@ seller portal belongs in the app versus the web.
 ## Conventions
 - Keep Node ESM, no TypeScript build step. Add tests in `pipeline/worker/test/` (`node --test`).
 - Secrets: the service role key lives only in `pipeline/worker/.env` (gitignored). `viewer/config.js` takes only the anon key.
+- Keep `docs/ARCHITECTURE.md` current: any change to components, data flow, file formats, APIs or a key
+  decision updates it in the same commit (and its "Last updated" date).
 - Commit fixes in small commits on a feature branch and push that branch, not `main` (private repo thatboyjesse/3d-scanner).

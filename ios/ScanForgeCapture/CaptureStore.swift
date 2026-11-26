@@ -61,6 +61,15 @@ struct CaptureMetadata: Codable {
     var lighting: Lighting?
     /// Every iPhone build attempt with its settings and rating, to find the best settings.
     var builds: [BuildRecord]?
+    /// Whether over-capture was on for this capture (extra photos for Mac builds); nil on captures
+    /// made before it could be switched off, which all had it on.
+    var overCapture: Bool?
+
+    /// The ⋯ menu's Over-capture switch; on unless turned off. Read when a capture starts.
+    static let overCaptureKey = "overCapture"
+    static var overCaptureEnabled: Bool {
+        UserDefaults.standard.object(forKey: overCaptureKey) as? Bool ?? true
+    }
 
     static var appVersion: String {
         let info = Bundle.main.infoDictionary

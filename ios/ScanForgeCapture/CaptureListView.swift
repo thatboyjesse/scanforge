@@ -21,6 +21,7 @@ struct CaptureListView: View {
     @State private var retrying: RetryRequest?
     @State private var buildSettingsFor: Capture?
     @State private var showingHistory = false
+    @AppStorage(CaptureMetadata.overCaptureKey) private var overCapture = true
     @State private var newName = ""
 
     private var models: [Capture] { store.captures.filter(\.hasModel) }
@@ -55,6 +56,12 @@ struct CaptureListView: View {
                     Menu {
                         Button("Mac address…", systemImage: "desktopcomputer") { showingMacSettings = true }
                         Button("Build history", systemImage: "list.bullet.rectangle") { showingHistory = true }
+                        Section("Next capture") {
+                            Toggle(isOn: $overCapture) {
+                                Label("Over-capture", systemImage: "photo.stack")
+                                Text("Extra photos for Mac builds; bigger uploads")
+                            }
+                        }
                         Button("Share diagnostics", systemImage: "stethoscope") { shareDiagnostics() }
                     } label: {
                         Image(systemName: "ellipsis.circle")
@@ -712,6 +719,7 @@ private struct ScanRow: View {
         var parts = ["\(capture.imageCount) photos"]
         if metadata?.name != nil { parts.insert(capture.title, at: 0) }
         if let passes = metadata?.passes { parts.append("\(passes) pass\(passes == 1 ? "" : "es")") }
+        if metadata?.overCapture == false { parts.append("no over-capture") }
         if metadata?.sentToMac != nil { parts.append("photos sent to Mac") }
         return parts.joined(separator: " · ")
     }
