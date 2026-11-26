@@ -15,6 +15,7 @@ struct CaptureView: View {
     @State private var session: ObjectCaptureSession?
     @State private var capture: Capture?
     @State private var passes = 1
+    @State private var overCapture = CaptureMetadata.overCaptureEnabled
     /// Which loop the user is on, and which they've done. Apple's ring only tracks going around at
     /// whatever height the phone is held, so the app has to ask for the top and the underside.
     @State private var pass = PassKind.around
@@ -235,12 +236,13 @@ struct CaptureView: View {
             self.capture = capture
             var configuration = ObjectCaptureSession.Configuration()
             configuration.checkpointDirectory = capture.checkpointDir
-            // Extra photos beyond what the phone's own build needs; Mac builds (Send photos to Mac) use them.
-            configuration.isOverCaptureEnabled = true
+            // Extra photos beyond what the phone's own build needs; Mac builds (Send photos to Mac) use
+            // them. A switch in the ⋯ menu; it can only be set when the session starts.
+            configuration.isOverCaptureEnabled = overCapture
             let session = ObjectCaptureSession()
             session.start(imagesDirectory: capture.imagesDir, configuration: configuration)
             self.session = session
-            Diagnostics.shared.begin("capture", ["id": capture.id])
+            Diagnostics.shared.begin("capture", ["id": capture.id, "overCapture": "\(overCapture)"])
         } catch {
             Diagnostics.shared.error("capture.startFailed", error)
             errorMessage = error.localizedDescription
@@ -284,7 +286,7 @@ struct CaptureView: View {
         let metadata = CaptureMetadata(
             createdAt: Date(), app: CaptureMetadata.appVersion, device: .current(),
             shots: capture.imageCount, passes: passes, onDevice: nil,
-            interrupted: interrupted ? true : nil)
+            interrupted: interrupted ? true : nil, overCapture: overCapture)
         do {
             try store.save(metadata, for: capture)
         } catch {
